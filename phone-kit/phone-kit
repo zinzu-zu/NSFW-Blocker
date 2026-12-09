@@ -243,7 +243,20 @@ load_conf() {
   C_USE_OWNDROID_API=$(yes_or_no USE_OWNDROID_API "$C_USE_OWNDROID_API") || exit 1
   case "$C_ADDON_PAGE" in ''|https://*) ;; *) die "my-phone.conf: ADDON_PAGE has to start with https://" ;; esac
   case "$C_ADDON_PAGE" in *[[:space:]\'\"\\]*) die "my-phone.conf: ADDON_PAGE can't have spaces or quotes." ;; esac
-  case "$C_ADDON_FILE" in "~") C_ADDON_FILE=$HOME ;; "~/"*) C_ADDON_FILE=$HOME/${C_ADDON_FILE#"~/"} ;; esac
+  case "$C_ADDON_FILE" in
+    "~") C_ADDON_FILE=$HOME ;;
+    "~/"*) C_ADDON_FILE=$HOME/${C_ADDON_FILE#"~/"} ;;
+    /*|'') ;;
+    *) # A name, not a full path: looked for next to my-phone.conf, then in each
+       # folder above it, so it keeps working when the whole folder moves.
+      local name=$C_ADDON_FILE dir
+      dir=$(cd "$(dirname "$CONF")" && pwd)
+      while :; do
+        if [ -e "$dir/$name" ]; then C_ADDON_FILE=$dir/$name; break; fi
+        [ "$dir" != / ] || die "my-phone.conf: ADDON_FILE is $name, and there's no $name next to my-phone.conf or in any folder above it."
+        dir=$(dirname "$dir")
+      done ;;
+  esac
   [ -z "$C_ADDON_FILE" ] || [ -e "$C_ADDON_FILE" ] || die "my-phone.conf: ADDON_FILE is $C_ADDON_FILE, and there's nothing there."
 
   if [ "$C_ONLY_LISTED_APPS" = yes ] && [ -z "$C_APP_LIST" ]; then
