@@ -385,6 +385,17 @@ conf "$BASE_CONF" "ADDON_FILE=$ADDONS/one.xpi"
 setup
 check "add-on: ADDON_FILE can be the file itself" pushed_xpi 1.4.1
 fresh 36
+rm -rf "$ADDONS"
+xpi "$ADDONS/one.xpi" 1.4.1 yes
+mkdir -p "$WORK/deep/er"
+PHONE_KIT_CONF="$WORK/deep/er/my-phone.conf" conf "$BASE_CONF" "ADDON_FILE=My Add-ons"
+PHONE_KIT_CONF="$WORK/deep/er/my-phone.conf" setup
+check "add-on: a name is found in a folder above my-phone.conf" pushed_xpi 1.4.1
+fresh 36
+PHONE_KIT_CONF="$WORK/deep/er/my-phone.conf" conf "$BASE_CONF" "ADDON_FILE=Not Here"
+PHONE_KIT_CONF="$WORK/deep/er/my-phone.conf" kit "" setup
+check "add-on: a name found nowhere is refused" said "ADDON_FILE is Not Here, and there's no Not Here next to my-phone.conf or in any folder above it."
+fresh 36
 conf "$BASE_CONF" "ADDON_FILE=$WORK/nowhere"
 kit "" setup
 check "add-on: an ADDON_FILE that isn't there is refused" said "ADDON_FILE is $WORK/nowhere, and there's nothing there."
