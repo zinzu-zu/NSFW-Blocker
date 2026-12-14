@@ -1,0 +1,11 @@
+# The apps Night Lock can put to sleep, in groups. Each line is
+#   Group name: App name, App name, ...
+# App names are the names of the .app bundles, without ".app" (for example
+# "Google Chrome" for /Applications/Google Chrome.app). An app that isn't in
+# any group can still be added from Night Lock with "Another app...".
+All browsers: Safari, Safari Technology Preview, Google Chrome, Google Chrome Canary, Google Chrome Beta, Chromium, Firefox, Firefox Developer Edition, Firefox Nightly, Brave Browser, Brave Browser Beta, Microsoft Edge, Microsoft Edge Beta, Arc, Dia, Opera, Opera GX, Vivaldi, Orion, Orion RC, Zen, Zen Browser, DuckDuckGo, Tor Browser, Mullvad Browser, LibreWolf, Waterfox, Floorp, Comet, ChatGPT Atlas, SigmaOS, Min, Yandex, Thorium, Helium, Ungoogled Chromium, Epic Privacy Browser, Ghostery Private Browser, Aloha Browser
+Telegram: Telegram, Telegram Desktop, Telegram Lite, Unigram
+WhatsApp: WhatsApp, WhatsApp Beta
+Signal: Signal, Signal Beta
+Claude: Claude
+ChatGPT: ChatGPT

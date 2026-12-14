@@ -1,0 +1,81 @@
+#!/bin/bash
+# Night Lock's helper for the app (and for you, in Terminal). It runs as you,
+# so it can't change the lock itself: it drops a request for the background
+# job and prints the job's answer.
+#   nightlock status                 what the lock is doing, in plain words
+#   nightlock get KEY                one fact (enabled, blocking, start, end, words, apps, ...)
+#   nightlock groups                 the app groups you can pick
+#   nightlock check-time TIME        prints the time as HH:MM, or fails
+#   nightlock check-words N          fails unless N is an allowed number of words
+#   nightlock on START END WORDS APP...   turn the lock on with these settings
+#   nightlock add APP...             add apps to the lock (allowed while it's on)
+#   nightlock postpone               postpone tonight's lock by an hour
+#   nightlock unlock                 open the words window to turn the lock off
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=bin/nightlock-lib.sh
+. "$HERE/nightlock-lib.sh"
+
+STATUS="$NL_PUB/status"
+WAIT=${NIGHTLOCK_WAIT:-15}   # seconds to wait for the background job's answer
+
+say() { printf '%s\n' "$*"; }
+
+# request LINES...: hands the request over and prints the answer.
+request() {
+  local id tmp i
+  id="$(nl_now)-$$-$RANDOM"
+  if [ ! -d "$NL_REQ" ]; then
+    say "Night Lock isn't installed: double-click \"Install Night Lock.command\"."; return 1
+  fi
+  tmp="$NL_REQ/.$id.tmp"
+  if ! { printf '%s\n' "$@" > "$tmp" && mv -f "$tmp" "$NL_REQ/$id.req"; }; then
+    say "Night Lock couldn't hand over the request."; return 1
+  fi
+  i=0
+  while [ "$i" -lt $(( WAIT * 2 )) ]; do
+    if [ "$(nl_get "$STATUS" result_id)" = "$id" ]; then
+      nl_get "$STATUS" result_text; return 0
+    fi
+    sleep 0.5; i=$((i + 1))
+  done
+  say "Night Lock's background part didn't answer. Run \"Install Night Lock.command\" again to restart it."
+  return 1
+}
+
+cmd=${1-status}; [ $# -gt 0 ] && shift
+case $cmd in
+  status)
+    if [ -f "$NL_PUB/summary.txt" ]; then cat "$NL_PUB/summary.txt"
+    else say "Night Lock isn't running yet. Double-click \"Install Night Lock.command\"."; fi ;;
+  get)
+    [ $# -eq 1 ] || { say "usage: nightlock get KEY"; exit 2; }
+    v=$(nl_get "$STATUS" "$1")
+    case $1 in
+      apps) [ -n "$v" ] || v=$NL_DEFAULT_APPS; printf '%s\n' "$v" | tr '|' '\n' ;;
+      start) say "${v:-$NL_DEFAULT_START}" ;;
+      end) say "${v:-$NL_DEFAULT_END}" ;;
+      words) say "${v:-$NL_DEFAULT_WORDS}" ;;
+      *) say "$v" ;;
+    esac ;;
+  groups) nl_groups ;;
+  check-time) nl_norm_time "${1-}" ;;
+  check-words)
+    [[ ${1-} =~ $NL_RE_NUMBER ]] && [ "$1" -ge "$NL_MIN_WORDS" ] && [ "$1" -le "$NL_MAX_WORDS" ] ;;
+  on)
+    [ $# -ge 4 ] || { say "usage: nightlock on START END WORDS APP..."; exit 2; }
+    s=$(nl_norm_time "$1") || s=$1
+    e=$(nl_norm_time "$2") || e=$2
+    w=$3; shift 3
+    lines=(on "start=$s" "end=$e" "words=$w")
+    for a in "$@"; do lines+=("app=$a"); done
+    request "${lines[@]}" ;;
+  add)
+    [ $# -ge 1 ] || { say "usage: nightlock add APP..."; exit 2; }
+    lines=(add-app)
+    for a in "$@"; do lines+=("app=$a"); done
+    request "${lines[@]}" ;;
+  postpone) request postpone ;;
+  unlock) request unlock ;;
+  *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
+esac

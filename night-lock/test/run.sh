@@ -1,0 +1,148 @@
+#!/bin/bash
+# shellcheck disable=SC2016,SC2034  # the checks are strings run by eval, reading $out
+# Night Lock's tests. They run the background job one pass at a time in a
+# scratch folder, with a fake clock, fake apps and fake cat windows, so they
+# work on any Mac or Linux machine:  bash test/run.sh
+set -u
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d)
+export NIGHTLOCK_ROOT="$T/root" NIGHTLOCK_FAKE="$T/fake" NIGHTLOCK_WAIT=5 TZ=Europe/Lisbon
+mkdir -p "$NIGHTLOCK_ROOT/Library/Application Support/Night Lock" "$NIGHTLOCK_FAKE" \
+  "$T/home/Claude Projects/App Data/Night Lock" "$T/home/Claude Projects/App Data/Logs"
+cp -R share "$NIGHTLOCK_ROOT/Library/Application Support/Night Lock/share"
+PRIV="$NIGHTLOCK_ROOT/Library/Application Support/Night Lock/private"
+mkdir -p "$PRIV"; printf 'user=me\nhome=%s\n' "$T/home" > "$PRIV/owner"
+PUB="$NIGHTLOCK_ROOT/Users/Shared/Night Lock"
+echo me > "$NIGHTLOCK_FAKE/user"; echo 5 > "$NIGHTLOCK_FAKE/idle"; : > "$NIGHTLOCK_FAKE/ps"
+
+fails=0; n=0
+ok() { n=$((n + 1)); printf 'ok   %s\n' "$1"; }
+bad() { n=$((n + 1)); fails=$((fails + 1)); printf 'FAIL %s\n' "$1"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+at() { export NIGHTLOCK_NOW; NIGHTLOCK_NOW=$(date -d "$1" +%s); }
+SH=${NIGHTLOCK_TEST_BASH:-bash}   # set to a bash 3.2 to test like macOS
+pass() { "$SH" bin/nightlock-daemon --once; }
+cli() { # runs the app's helper while the job takes one pass
+  "$SH" bin/nightlock "$@" > "$T/cli.out" & local p=$!
+  sleep 0.3; pass; wait "$p"; cat "$T/cli.out"
+}
+dialogs() { cat "$NIGHTLOCK_FAKE/dialogs" 2>/dev/null; }
+clear_fakes() { rm -f "$NIGHTLOCK_FAKE/dialogs" "$NIGHTLOCK_FAKE/kills" "$NIGHTLOCK_FAKE/answer"; }
+status() { grep "^$1=" "$PUB/status" | cut -d= -f2-; }
+
+# --- Turning on -----------------------------------------------------------
+at "2026-12-14 20:00"; pass
+check "starts off" '[ "$(status enabled)" = 0 ]'
+check "status text says off" 'grep -q "Night Lock is off" "$PUB/summary.txt"'
+out=$(cli on 21:30 06:30 3 "All browsers" Telegram WhatsApp Signal Claude ChatGPT)
+check "too few words refused" 'grep -q "between 5 and 300" <<< "$out" && [ "$(status enabled)" = 0 ]'
+out=$(cli on 06:30 21:30 10 Telegram)
+check "a day instead of a night refused" 'grep -q "make a night" <<< "$out"'
+out=$(cli on 21:30 06:30 12 "All browsers" Telegram WhatsApp Signal Claude ChatGPT)
+check "turns on" 'grep -q "Night Lock is on" <<< "$out" && [ "$(status enabled)" = 1 ]'
+check "history records it" 'grep -q "Turned on" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+out=$(cli on 22:00 06:30 5 Telegram)
+check "can't change settings while on" 'grep -q "already on" <<< "$out" && [ "$(status start)" = 21:30 ]'
+check "settings are root-only" '[ "$(stat -c %a "$PRIV/config")" = 600 ]'
+
+# --- Warnings -------------------------------------------------------------
+clear_fakes
+at "2026-12-14 20:59"; pass
+check "no cat an hour before" '[ -z "$(dialogs)" ]'
+echo 500 > "$NIGHTLOCK_FAKE/idle"; at "2026-12-14 21:01"; pass
+check "no cat while the Mac is idle" '[ -z "$(dialogs)" ]'
+echo 5 > "$NIGHTLOCK_FAKE/idle"; at "2026-12-14 21:07"; pass
+check "30-minute cat once you're back" 'dialogs | grep -q "In 30 minutes, at 21:30"'
+check "it offers a postpone" 'dialogs | grep -q "Postpone 1 hour (2 left this week)"'
+clear_fakes; at "2026-12-14 21:08"; pass
+check "the 30-minute cat shows once" '[ -z "$(dialogs)" ]'
+at "2026-12-14 21:26"; pass
+check "5-minute cat" 'dialogs | grep -q "Five more minutes"'
+
+# --- Lock time ------------------------------------------------------------
+cat > "$NIGHTLOCK_FAKE/ps" <<'PS'
+  101 /Applications/Safari.app/Contents/MacOS/Safari
+  102 /Applications/Telegram.app/Contents/MacOS/Telegram
+  103 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+  104 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
+  105 /Applications/Notes.app/Contents/MacOS/Notes
+  106 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+PS
+clear_fakes; at "2026-12-14 21:30"; pass
+check "blocking at 21:30" '[ "$(status blocking)" = 1 ]'
+check "asks the apps to quit" 'grep -q "kill -TERM 101" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 102" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 104" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 106" "$NIGHTLOCK_FAKE/kills"'
+check "leaves other apps alone" '! grep -qE " (103|105)$" "$NIGHTLOCK_FAKE/kills"'
+check "goodnight cat" 'dialogs | grep -q "Lights out"'
+clear_fakes; at "2026-12-14 21:30:03"; pass
+check "no force-quit before the grace time" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
+at "2026-12-14 21:30:06"; pass
+check "force-quits what didn't close" 'grep -q "kill -KILL 101" "$NIGHTLOCK_FAKE/kills"'
+printf '  201 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp\n' > "$NIGHTLOCK_FAKE/ps"
+clear_fakes; at "2026-12-14 23:00"; pass
+check "an app opened later is closed" 'grep -q "kill -TERM 201" "$NIGHTLOCK_FAKE/kills"'
+check "with a sleeping-cat note" 'dialogs | grep -q "WhatsApp is sleeping"'
+printf '  202 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp\n' > "$NIGHTLOCK_FAKE/ps"
+clear_fakes; at "2026-12-14 23:00:20"; pass
+check "notes at most once a minute" 'grep -q "kill -TERM 202" "$NIGHTLOCK_FAKE/kills" && [ -z "$(dialogs)" ]'
+out=$(cli postpone)
+check "postpone during the lock gives an hour from now" 'grep -q "starts at 00:00" <<< "$out" && [ "$(status blocking)" = 0 ]'
+: > "$NIGHTLOCK_FAKE/ps"
+at "2026-12-15 06:29"; pass
+check "still locked at 06:29" '[ "$(status blocking)" = 1 ]'
+at "2026-12-15 06:30"; pass
+check "free at 06:30" '[ "$(status blocking)" = 0 ]'
+
+# --- Postpones: once a night, twice a week (weeks start on Monday) -------------
+at "2026-12-15 20:00"; out=$(cli postpone)
+check "too early to postpone" 'grep -q "from 21:00" <<< "$out"'
+at "2026-12-15 21:10"; out=$(cli postpone)
+check "second postpone of the week" 'grep -q "starts at 22:30" <<< "$out" && grep -q "left this week: 0" <<< "$out"'
+out=$(cli postpone)
+check "one postpone a night" 'grep -q "already postponed" <<< "$out"'
+clear_fakes; at "2026-12-15 21:31"; pass
+check "not locked after a postpone" '[ "$(status blocking)" = 0 ]'
+at "2026-12-15 22:01"; pass
+check "new 30-minute cat for the new time" 'dialogs | grep -q "at 22:30"'
+check "no postpone button once used up" '! dialogs | grep -q "Postpone 1 hour"'
+at "2026-12-15 22:30"; pass
+check "locks at the new time" '[ "$(status blocking)" = 1 ]'
+at "2026-12-16 21:10"; out=$(cli postpone)
+check "no third postpone this week" 'grep -q "Both postpones" <<< "$out"'
+at "2026-12-21 21:10"; out=$(cli postpone)
+check "postpones come back on Monday" 'grep -q "Postponed" <<< "$out"'
+
+# --- A postpone from the cat window ----------------------------------------------
+at "2026-12-22 21:05"; clear_fakes
+printf 'Postpone 1 hour (1 left this week)\t\n' > "$NIGHTLOCK_FAKE/answer"; pass; rm -f "$NIGHTLOCK_FAKE/answer"; pass
+check "the window's postpone button works" '[ "$(status tonight_start)" = 22:30 ] && dialogs | grep -q "Postponed!"'
+
+# --- Adding apps while on ------------------------------------------------------
+out=$(cli add Discord Telegram)
+check "can add an app while on" 'grep -q "Added: Discord" <<< "$out" && status apps | grep -q "|Discord"'
+out=$(cli add "../evil")
+check "odd app names refused" 'grep -q "Nothing new" <<< "$out"'
+
+# --- Turning off ------------------------------------------------------------
+clear_fakes; printf 'Keep the lock 🐱\t\n' > "$NIGHTLOCK_FAKE/answer"
+out=$(cli unlock); pass
+check "words window opens" 'grep -q "12 words" <<< "$out" && dialogs | grep -q "type these 12 words"'
+check "keeping the lock keeps it" '[ "$(status enabled)" = 1 ]'
+clear_fakes; printf 'Turn it off\tapple banana\n' > "$NIGHTLOCK_FAKE/answer"
+cli unlock > /dev/null; pass
+check "wrong words keep it on" '[ "$(status enabled)" = 1 ] && dialogs | grep -q "didn.t match"'
+clear_fakes; echo @correct > "$NIGHTLOCK_FAKE/answer"
+cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/answer"; pass
+check "typing the words turns it off" '[ "$(status enabled)" = 0 ] && dialogs | grep -q "Night Lock is off"'
+check "history records turning off" 'grep -q "Turned off" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+check "shown words carry invisible spaces, so pasting fails" 'grep "type these" "$NIGHTLOCK_FAKE/dialogs" > /dev/null && dialogs | grep -q "$(printf "\xe2\x80\x8b")"'
+
+# --- Odd requests ------------------------------------------------------------
+ln -s /etc/passwd "$PUB/requests/1-2-3.req"; pass
+check "a linked request file is skipped" 'grep -q "Skipped a request" "$NIGHTLOCK_ROOT/Library/Logs/Night Lock.log"'
+check "the run log shows up in App Data" '[ "$NIGHTLOCK_ROOT/Library/Logs/Night Lock.log" -ef "$T/home/Claude Projects/App Data/Logs/Night Lock.log" ]'
+check "times are tidied" '[ "$(bash bin/nightlock check-time 9.5)" = "" ] && [ "$(bash bin/nightlock check-time 9:05)" = 09:05 ] && [ "$(bash bin/nightlock check-time 2130)" = 21:30 ]'
+
+rm -rf "$T"
+printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"
+[ "$fails" -eq 0 ]
