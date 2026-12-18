@@ -1,0 +1,118 @@
+# Night Lock: settings and the pieces the background job and the app share.
+# shellcheck disable=SC2034  # settings used by the scripts that source this file
+# Sourced by nightlock-daemon (runs as root) and nightlock (runs as you).
+# Written for the bash 3.2 that comes with macOS: no associative arrays, no ${x,,}.
+
+# ---- Settings (the one place for them) -------------------------------------
+NL_DEFAULT_START=21:30          # when the lock starts each night
+NL_DEFAULT_END=06:30            # when it ends in the morning
+NL_DEFAULT_WORDS=30             # words to type to turn the lock off
+NL_DEFAULT_APPS="All browsers|Telegram|WhatsApp|Signal|Claude|ChatGPT"
+NL_MIN_WORDS=5
+NL_MAX_WORDS=300
+NL_POSTPONES_PER_WEEK=2         # weeks start on Monday
+NL_POSTPONE_MINUTES=60
+NL_WARN_FIRST=30                # minutes before the lock: first cat
+NL_WARN_LAST=5                  # minutes before the lock: second cat
+NL_ACTIVE_SECONDS=120           # "in use" = keyboard or mouse touched this recently
+NL_LOOP_SECONDS=3               # how often the background job looks
+NL_KILL_GRACE=5                 # seconds between asking an app to quit and forcing it
+NL_NOTE_GAP=60                  # at most one "app is sleeping" cat a minute
+NL_DIALOG_WAIT=600              # a cat window closes by itself after 10 minutes
+NL_LOG_MAX=1000000              # rotate the run log past 1 MB
+NL_CLOSE_WARNING=180            # seconds to save your work before an app closes (3 minutes)
+NL_USE_LITTLESNITCH=1           # 1: cut the apps' internet with Little Snitch when it works
+NL_LS_CHECK_SECONDS=60          # how often the night rules are checked
+NL_LS_WAIT=90                   # longest a Little Snitch command may take
+NL_LITTLESNITCH="/Applications/Little Snitch.app/Contents/Components/littlesnitch:/usr/local/bin/littlesnitch"
+NL_APP_DIRS="/Applications:/Applications/Utilities:/System/Applications:/System/Volumes/Preboot/Cryptexes/App/System/Applications"
+
+# Every path can sit under NIGHTLOCK_ROOT, so the tests run in a scratch folder.
+NL_ROOT=${NIGHTLOCK_ROOT:-}
+NL_HOME="$NL_ROOT/Library/Application Support/Night Lock"
+NL_BIN="$NL_HOME/bin"
+NL_SHARE="$NL_HOME/share"
+NL_PRIV="$NL_HOME/private"      # root only: settings, state, unlock answers
+NL_PUB="$NL_ROOT/Users/Shared/Night Lock"   # anyone reads: status
+NL_REQ="$NL_PUB/requests"       # anyone drops a request here; root reads it
+NL_LOG="$NL_ROOT/Library/Logs/Night Lock.log"
+NL_ZWSP=$'\xe2\x80\x8b'         # zero-width space, so pasted words never match
+
+# ---- Small helpers ----------------------------------------------------------
+nl_now() { printf '%s\n' "${NIGHTLOCK_NOW:-$(date +%s)}"; }
+
+# nl_fmt EPOCH FORMAT: local time, on macOS (date -r) and Linux (date -d @).
+nl_fmt() { date -r "$1" "+$2" 2>/dev/null || date -d "@$1" "+$2"; }
+
+# Patterns live in variables: bash 3.2 and 5 read them the same way then.
+NL_RE_TIME='^([01][0-9]|2[0-3]):[0-5][0-9]$'
+NL_RE_LOOSE_TIME='^([0-9]{1,2}):?([0-9]{2})$'
+NL_RE_APP="^[A-Za-z0-9 ._+&()'-]{1,60}\$"
+NL_RE_NUMBER='^[0-9]{1,4}$'
+
+nl_valid_time() { [[ $1 =~ $NL_RE_TIME ]]; }
+
+# nl_norm_time "9:5" -> "09:05"; fails on anything that isn't a time.
+nl_norm_time() {
+  local t=${1//[[:space:]]/} h m
+  t=${t//./:}
+  [[ $t =~ $NL_RE_LOOSE_TIME ]] || return 1
+  h=$((10#${BASH_REMATCH[1]})); m=$((10#${BASH_REMATCH[2]}))
+  [ "$h" -le 23 ] && [ "$m" -le 59 ] || return 1
+  printf '%02d:%02d\n' "$h" "$m"
+}
+
+nl_minutes() { echo $(( 10#${1%%:*} * 60 + 10#${1##*:} )); }
+
+# Minutes after noon, so a night (start in the evening, end in the morning) is
+# one straight stretch: 21:30 -> 570, 06:30 -> 1110.
+nl_rel() { echo $(( ( $(nl_minutes "$1") - 720 + 1440 ) % 1440 )); }
+
+# A night must start before it ends, counted from noon to noon.
+nl_valid_night() { nl_valid_time "$1" && nl_valid_time "$2" && [ "$(nl_rel "$1")" -lt "$(nl_rel "$2")" ]; }
+
+nl_valid_app() { [[ $1 =~ $NL_RE_APP ]] && [[ $1 != *..* ]] && [[ $1 != .* ]]; }
+
+nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# key=value files: read one key (never sourced, so a file can't run code).
+nl_get() { # FILE KEY [DEFAULT]
+  local line val="${3-}"
+  if [ -f "$1" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in "$2="*) val=${line#*=} ;; esac
+    done < "$1"
+  fi
+  printf '%s\n' "$val"
+}
+
+# nl_hm EPOCH -> "21:30"
+nl_hm() { nl_fmt "$1" '%H:%M'; }
+
+# Members of a group from apps.txt, one per line; an app outside every group
+# is itself.
+nl_expand() { # NAME
+  local line name list found=""
+  if [ -f "$NL_SHARE/apps.txt" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case $line in '#'*|'') continue ;; esac
+      name=${line%%:*}; list=${line#*:}
+      if [ "$name" = "$1" ]; then
+        found=1
+        printf '%s\n' "$list" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$'
+      fi
+    done < "$NL_SHARE/apps.txt"
+  fi
+  [ -n "$found" ] || printf '%s\n' "$1"
+}
+
+nl_groups() {
+  [ -f "$NL_SHARE/apps.txt" ] || return 0
+  grep -v '^#' "$NL_SHARE/apps.txt" | grep ':' | sed 's/:.*//'
+}
+
+# Writes FILE from stdin in one step, so a reader never sees half a file.
+nl_write() { # FILE MODE
+  local tmp="$1.tmp.$$"
+  cat > "$tmp" && chmod "$2" "$tmp" && mv -f "$tmp" "$1"
+}

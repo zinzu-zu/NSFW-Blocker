@@ -1,0 +1,808 @@
+#!/bin/bash
+# Night Lock's background job. launchd runs it as root, all the time
+# (/Library/LaunchDaemons/com.zinzu.nightlock.plist). Every few seconds it:
+#   1. reads the requests the Night Lock app drops in /Users/Shared/Night Lock/requests
+#      (turn on, add an app, postpone, start the words window);
+#   2. during the night, takes the listed apps' internet away with Little Snitch
+#      (when it's installed and allows Terminal access), or else closes them,
+#      always with a three-minute "save your work" cat first;
+#   3. shows the cat windows: 30 and 5 minutes before (only if you're using
+#      the Mac), at lock time, and when it closes an app;
+#   4. writes the status the app shows.
+# Settings and state are in /Library/Application Support/Night Lock/private,
+# which only root can change, so the lock can't be edited away.
+#   nightlock-daemon          run forever (what launchd does)
+#   nightlock-daemon --once   one pass, for the tests
+#   nightlock-daemon --test-littlesnitch   check that Little Snitch takes rules (the installer runs it)
+set -u
+umask 022
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=bin/nightlock-lib.sh
+. "$HERE/nightlock-lib.sh"
+
+ONCE=""
+[ "${1-}" = "--once" ] && ONCE=1
+TEST_LS=""
+[ "${1-}" = "--test-littlesnitch" ] && TEST_LS=1
+
+CONFIG="$NL_PRIV/config"
+STATE="$NL_PRIV/state"
+DONE="$NL_PRIV/done"            # requests already read, kept as a record
+UI_PID="$NL_PRIV/ui.pid"
+CH_PID="$NL_PRIV/challenge.pid"
+CH_RESULT="$NL_PRIV/unlock-result"
+LSDIR="$NL_PRIV/littlesnitch"   # copies of Little Snitch's rules, before and after each change
+
+# ---- Talking to macOS (the tests swap these for fakes) ----------------------
+FAKE=${NIGHTLOCK_FAKE:-}         # a folder: the fakes read and write there
+
+console_user() {
+  if [ -n "$FAKE" ]; then cat "$FAKE/user" 2>/dev/null; return; fi
+  stat -f %Su /dev/console 2>/dev/null
+}
+
+idle_seconds() {
+  if [ -n "$FAKE" ]; then cat "$FAKE/idle" 2>/dev/null || echo 0; return; fi
+  ioreg -c IOHIDSystem 2>/dev/null | awk '/HIDIdleTime/ {print int($NF/1000000000); exit}'
+}
+
+processes() { # lines: PID PATH
+  if [ -n "$FAKE" ]; then cat "$FAKE/ps" 2>/dev/null; return; fi
+  ps -axww -o pid=,comm=
+}
+
+stop_process() { # SIGNAL PID
+  if [ -n "$FAKE" ]; then echo "kill -$1 $2" >> "$FAKE/kills"; return; fi
+  kill "-$1" "$2" 2>/dev/null
+}
+
+# The Little Snitch Terminal tool, if this Mac has it.
+ls_cli() {
+  local c rest
+  if [ -n "$FAKE" ]; then [ -x "$FAKE/littlesnitch" ] && echo "$FAKE/littlesnitch"; return; fi
+  rest=$NL_LITTLESNITCH
+  while [ -n "$rest" ]; do
+    c=${rest%%:*}; [ "$c" = "$rest" ] && rest="" || rest=${rest#*:}
+    [ -x "$c" ] && { echo "$c"; return 0; }
+  done
+  return 1
+}
+
+# The rules editor (share/ls-rules.js): JavaScript for Automation on the Mac.
+ls_js() {
+  if [ -n "$FAKE" ]; then node "$NL_SHARE/ls-rules.js" "$@"; return; fi
+  /usr/bin/osascript -l JavaScript "$NL_SHARE/ls-rules.js" "$@"
+}
+
+# The main program inside an app, for example
+# /Applications/Signal.app -> /Applications/Signal.app/Contents/MacOS/Signal
+bundle_exe() {
+  local exe
+  if [ -n "$FAKE" ]; then exe=$(basename "$1" .app)
+  else
+    exe=$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$1/Contents/Info.plist" 2>/dev/null) \
+      || exe=$(/usr/bin/defaults read "$1/Contents/Info" CFBundleExecutable 2>/dev/null) || return 1
+  fi
+  [ -n "$exe" ] && printf '%s\n' "$1/Contents/MacOS/$exe"
+}
+
+# Runs a command, but stops it after NL_LS_WAIT seconds.
+limited() {
+  local pid i=0
+  "$@" < /dev/null >> "$NL_LOG" 2>&1 & pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$i" -ge "$NL_LS_WAIT" ]; then kill "$pid" 2>/dev/null; log "Stopped after ${NL_LS_WAIT}s: $*"; return 1; fi
+    sleep 1; i=$((i + 1))
+  done
+  wait "$pid"
+}
+
+# dialog TITLE MESSAGE ICON MAIN_BUTTON OTHER_BUTTON SECONDS ANSWER?
+# Prints "button<TAB>typed text", or "timeout", or "none" when nobody is there.
+dialog() {
+  local user uid
+  user=$(console_user)
+  case $user in ''|root|loginwindow|_mbsetupuser) echo none; return ;; esac
+  if [ -n "$FAKE" ]; then
+    printf '%s\n' "DIALOG|$1|$4|$5|${7-}|$2" >> "$FAKE/dialogs"
+    case $(cat "$FAKE/answer" 2>/dev/null) in
+      '') printf '%s\t\n' "$4" ;;
+      @correct) printf 'Turn it off\t%s\n' "$(printf '%s' "$2" | tail -n 1 | sed "s/$NL_ZWSP//g")" ;;
+      *) cat "$FAKE/answer" ;;
+    esac
+    return
+  fi
+  uid=$(id -u "$user") || { echo none; return; }
+  launchctl asuser "$uid" sudo -u "$user" /usr/bin/osascript \
+    "$NL_SHARE/dialog.applescript" "$@" 2>>"$NL_LOG" || echo none
+}
+
+# ---- Log and history --------------------------------------------------------
+log() {
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$NL_LOG"
+  if [ "$(wc -c < "$NL_LOG")" -gt "$NL_LOG_MAX" ]; then
+    cp -p "$NL_LOG" "$NL_LOG.1" && : > "$NL_LOG"
+  fi
+  link_log
+}
+
+# The run log also shows up in ~/Claude Projects/App Data/Logs, as a hard link.
+link_log() {
+  local home applog
+  home=$(nl_get "$NL_PRIV/owner" home)
+  [ -n "$home" ] && [ -d "$home/Claude Projects/App Data/Logs" ] || return 0
+  applog="$home/Claude Projects/App Data/Logs/Night Lock.log"
+  [ "$NL_LOG" -ef "$applog" ] || ln -f "$NL_LOG" "$applog" 2>/dev/null || true
+}
+
+# A record of what you did (on, off, postpones), in App Data so it's backed up.
+history_note() {
+  local home user file
+  home=$(nl_get "$NL_PRIV/owner" home); user=$(nl_get "$NL_PRIV/owner" user)
+  log "$*"
+  [ -n "$home" ] && [ -d "$home/Claude Projects/App Data/Night Lock" ] || return 0
+  file="$home/Claude Projects/App Data/Night Lock/history.txt"
+  printf '%s  %s\n' "$(nl_fmt "$(nl_now)" '%F %H:%M')" "$*" >> "$file"
+  [ -z "$FAKE" ] && [ -n "$user" ] && chown "$user" "$file" 2>/dev/null
+  return 0
+}
+
+# ---- Settings and state -----------------------------------------------------
+load() {
+  START=$(nl_get "$CONFIG" start "$NL_DEFAULT_START")
+  END=$(nl_get "$CONFIG" end "$NL_DEFAULT_END")
+  WORDS=$(nl_get "$CONFIG" words "$NL_DEFAULT_WORDS")
+  APPS=$(nl_get "$CONFIG" apps "$NL_DEFAULT_APPS")
+  nl_valid_night "$START" "$END" || { START=$NL_DEFAULT_START; END=$NL_DEFAULT_END; }
+  [[ $WORDS =~ $NL_RE_NUMBER ]] || WORDS=$NL_DEFAULT_WORDS
+  ENABLED=$(nl_get "$STATE" enabled 0)
+  PP_NIGHT=$(nl_get "$STATE" postpone_night)
+  PP_UNTIL=$(nl_get "$STATE" postpone_until 0)
+  PP_USED=$(nl_get "$STATE" postpones)
+  WARN_TARGET=$(nl_get "$STATE" warn_target 0)
+  WARN_LEVEL=$(nl_get "$STATE" warn_level 0)
+  NIGHT_TARGET=$(nl_get "$STATE" night_target 0)
+  LAST_NOTE=$(nl_get "$STATE" last_note 0)
+  TERMS=$(nl_get "$STATE" terms)
+  RESULT_ID=$(nl_get "$STATE" result_id)
+  RESULT_TEXT=$(nl_get "$STATE" result_text)
+  LS_ON=$(nl_get "$STATE" ls_on 0)
+  LS_FAILED=$(nl_get "$STATE" ls_failed)
+  LS_LAST=$(nl_get "$STATE" ls_last 0)
+  PRE=$(nl_get "$STATE" restart)
+  CW=$(nl_get "$STATE" close_warned)
+  CLOSED_NIGHT=$(nl_get "$STATE" closed_night)
+  CLOSED_APPS=$(nl_get "$STATE" closed_apps)
+  [[ $PP_UNTIL =~ ^[0-9]+$ ]] || PP_UNTIL=0
+}
+
+save_config() {
+  printf 'start=%s\nend=%s\nwords=%s\napps=%s\n' "$START" "$END" "$WORDS" "$APPS" \
+    | nl_write "$CONFIG" 600
+}
+
+# Written only when something changed, so the disk isn't touched every 3 seconds.
+LAST_STATE=""
+save_state() {
+  local now_state
+  now_state=$(
+    printf 'enabled=%s\npostpone_night=%s\npostpone_until=%s\npostpones=%s\n' \
+      "$ENABLED" "$PP_NIGHT" "$PP_UNTIL" "$PP_USED"
+    printf 'warn_target=%s\nwarn_level=%s\nnight_target=%s\nlast_note=%s\nterms=%s\n' \
+      "$WARN_TARGET" "$WARN_LEVEL" "$NIGHT_TARGET" "$LAST_NOTE" "$TERMS"
+    printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
+    printf 'ls_on=%s\nls_failed=%s\nls_last=%s\nrestart=%s\nclose_warned=%s\n' \
+      "$LS_ON" "$LS_FAILED" "$LS_LAST" "$PRE" "$CW"
+    printf 'closed_night=%s\nclosed_apps=%s\n' "$CLOSED_NIGHT" "$CLOSED_APPS"
+  )
+  [ "$now_state" = "$LAST_STATE" ] && [ -f "$STATE" ] && return 0
+  printf '%s\n' "$now_state" | nl_write "$STATE" 600
+  LAST_STATE=$now_state
+}
+
+# ---- Time -------------------------------------------------------------------
+# Sets NIGHT (date of the evening), WEEK, START_E, END_E (this night, or the
+# next one once this morning's end has passed), EFF_E (start after a
+# postpone), BLOCKING (1 during the lock).
+compute() {
+  local hms h m s noon
+  NOW=$(nl_now)
+  hms=$(nl_fmt "$NOW" '%H %M %S')
+  read -r h m s <<< "$hms"
+  noon=$(( NOW - 10#$h * 3600 - 10#$m * 60 - 10#$s + 43200 ))
+  [ "$NOW" -lt "$noon" ] && noon=$(( noon - 86400 ))
+  START_E=$(( noon + $(nl_rel "$START") * 60 ))
+  END_E=$(( noon + $(nl_rel "$END") * 60 ))
+  if [ "$NOW" -ge "$END_E" ]; then
+    noon=$(( noon + 86400 )); START_E=$(( START_E + 86400 )); END_E=$(( END_E + 86400 ))
+  fi
+  NIGHT=$(nl_fmt "$noon" '%F')
+  WEEK=$(nl_fmt "$noon" '%G-%V')
+  EFF_E=$START_E
+  if [ "$PP_NIGHT" = "$NIGHT" ] && [ "$PP_UNTIL" -gt "$START_E" ]; then
+    EFF_E=$PP_UNTIL
+    [ "$EFF_E" -gt "$END_E" ] && EFF_E=$END_E
+  fi
+  BLOCKING=0
+  if [ "$ENABLED" = 1 ] && [ "$NOW" -ge "$EFF_E" ] && [ "$NOW" -lt "$END_E" ]; then BLOCKING=1; fi
+}
+
+postpones_left() {
+  local used=0 tok
+  for tok in $PP_USED; do [ "${tok%%/*}" = "$WEEK" ] && used=$((used + 1)); done
+  echo $(( NL_POSTPONES_PER_WEEK - used < 0 ? 0 : NL_POSTPONES_PER_WEEK - used ))
+}
+
+# Empty when tonight's lock can be postponed, else the reason it can't.
+postpone_refusal() {
+  if [ "$ENABLED" != 1 ]; then echo "The lock is off, so there's nothing to postpone."
+  elif [ "$NOW" -lt $(( START_E - NL_WARN_FIRST * 60 )) ]; then
+    echo "You can postpone from $(nl_hm $(( START_E - NL_WARN_FIRST * 60 ))), half an hour before the lock."
+  elif [ "$PP_NIGHT" = "$NIGHT" ]; then echo "Tonight's lock is already postponed once. One postpone a night."
+  elif [ "$(postpones_left)" -le 0 ]; then
+    echo "Both postpones for this week are used. They come back on Monday."
+  fi
+}
+
+# ---- Requests from the app ---------------------------------------------------
+apps_pretty() { printf '%s' "$APPS" | sed 's/|/, /g'; }
+
+has_app() { case "|$APPS|" in *"|$1|"*) return 0 ;; esac; return 1; }
+
+do_on() { # FILE
+  local s e w line a newapps="" bad=""
+  s=$(nl_get "$1" start "$START"); e=$(nl_get "$1" end "$END"); w=$(nl_get "$1" words "$WORDS")
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in app=*)
+      a=${line#app=}
+      if nl_valid_app "$a"; then
+        case "|$newapps|" in *"|$a|"*) ;; *) newapps=${newapps:+$newapps|}$a ;; esac
+      else bad=1; fi ;;
+    esac
+  done < "$1"
+  if [ "$ENABLED" = 1 ]; then
+    R="Night Lock is already on. To change its settings, turn it off first."; return
+  fi
+  if ! nl_valid_night "$s" "$e"; then
+    R="Those times don't make a night: the lock must start in the evening and end the next morning."; return
+  fi
+  if ! [[ $w =~ $NL_RE_NUMBER ]] || [ "$w" -lt "$NL_MIN_WORDS" ] || [ "$w" -gt "$NL_MAX_WORDS" ]; then
+    R="The number of words must be between $NL_MIN_WORDS and $NL_MAX_WORDS."; return
+  fi
+  if [ -n "$bad" ] || [ -z "$newapps" ]; then R="Pick at least one app, with a plain name."; return; fi
+  START=$s; END=$e; WORDS=$w; APPS=$newapps; ENABLED=1
+  WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
+  save_config
+  history_note "Turned on: $(apps_pretty) sleep from $START to $END; $WORDS words to turn off."
+  R="Night Lock is on! 🐱🌙 Every night from $START to $END, these apps sleep: $(apps_pretty). Turning it off will take typing $WORDS random words."
+}
+
+do_add() { # FILE
+  local line a added=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in app=*)
+      a=${line#app=}
+      nl_valid_app "$a" || continue
+      has_app "$a" && continue
+      APPS=${APPS:+$APPS|}$a; added=${added:+$added, }$a ;;
+    esac
+  done < "$1"
+  if [ -z "$added" ]; then R="Nothing new to add: those apps are already on the list."; return; fi
+  save_config
+  history_note "Added to the lock: $added"
+  R="Added: $added. 🐾 They'll sleep with the others."
+}
+
+do_postpone() {
+  local why base until left
+  why=$(postpone_refusal)
+  if [ -n "$why" ]; then R=$why; return; fi
+  base=$EFF_E; [ "$NOW" -gt "$base" ] && base=$NOW
+  until=$(( base + NL_POSTPONE_MINUTES * 60 ))
+  [ "$until" -gt "$END_E" ] && until=$END_E
+  PP_NIGHT=$NIGHT; PP_UNTIL=$until
+  # shellcheck disable=SC2086  # the list is split into its words on purpose
+  PP_USED="$(printf '%s\n' $PP_USED "$WEEK/$NIGHT" | tail -n 8 | tr '\n' ' ' | sed 's/^ //; s/ $//')"
+  compute
+  left=$(postpones_left)
+  history_note "Postponed tonight's lock to $(nl_hm "$EFF_E") ($left left this week)."
+  R="Postponed! ⏰🐱 Tonight's lock now starts at $(nl_hm "$EFF_E"). Postpones left this week: $left."
+}
+
+challenge_running() { [ -f "$CH_PID" ] && kill -0 "$(cat "$CH_PID")" 2>/dev/null; }
+
+do_unlock() {
+  if [ "$ENABLED" != 1 ]; then R="Night Lock is already off."; return; fi
+  if challenge_running; then R="The words window is already open."; return; fi
+  start_challenge
+  R="A window with $WORDS words is opening. Type them to turn the lock off."
+}
+
+# Each do_* leaves its answer for the app in R.
+read_requests() {
+  local f name id cmd R
+  mkdir -p "$DONE"
+  for f in "$NL_REQ"/*.req; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    name=${f##*/}; id=${name%.req}
+    [[ $id =~ ^[0-9]+-[0-9]+-[0-9]+$ ]] || id=""
+    mv -f "$f" "$DONE/$NOW-$name" 2>/dev/null || continue
+    f="$DONE/$NOW-$name"
+    if [ -L "$f" ] || [ ! -f "$f" ] || [ "$(wc -c < "$f")" -gt 4000 ]; then
+      log "Skipped a request that isn't a small plain file: $name"; continue
+    fi
+    chmod 600 "$f"
+    cmd=$(head -n 1 "$f"); R=""
+    case $cmd in
+      on) do_on "$f" ;;
+      add-app) do_add "$f" ;;
+      postpone) do_postpone ;;
+      unlock) do_unlock ;;
+      *) R="Night Lock didn't understand that request." ;;
+    esac
+    log "Request $cmd: $R"
+    compute
+    if [ -n "$id" ]; then RESULT_ID=$id; RESULT_TEXT=$R
+    elif [ "$cmd" = postpone ]; then ui_show note "$R"; fi
+  done
+}
+
+# ---- The words window --------------------------------------------------------
+pick_words() { # N
+  awk -v n="$1" -v seed="$RANDOM$RANDOM" 'BEGIN { srand(seed) } NF { w[++c] = $1 }
+    END { for (i = 1; i <= n; i++) printf "%s%s", w[int(rand() * c) + 1], (i < n ? " " : "\n") }' \
+    "$NL_SHARE/words.txt"
+}
+
+start_challenge() {
+  local words shown
+  words=$(pick_words "$WORDS")
+  shown=$(printf '%s' "$words" | sed "s/\([a-z]\)/\1$NL_ZWSP/g")
+  rm -f "$CH_RESULT"
+  (
+    msg="Turning off the night lock? 🙀
+
+You set it to bring your body back to Nature's rhythm: light and work in the day, darkness and rest at night. The cats would really like you to keep it. 🐾
+
+If you still want it off, type these $WORDS words, with a space between each:
+
+$shown"
+    out=$(dialog "Night Lock" "$msg" "$(icon cat-please)" "Keep the lock 🐱" "Turn it off" "$NL_DIALOG_WAIT" answer)
+    button=${out%%$'\t'*}; typed=${out#*$'\t'}
+    typed=$(printf '%s' "$typed" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+    if [ "$button" = "Turn it off" ] && [ "$typed" = "$words" ]; then r=ok
+    elif [ "$button" = "Turn it off" ]; then r=wrong
+    else r=kept; fi
+    printf '%s\n' "$r" | nl_write "$CH_RESULT" 600
+  ) &
+  echo $! > "$CH_PID"
+  [ -n "$FAKE" ] && wait
+}
+
+read_challenge_result() {
+  [ -f "$CH_RESULT" ] || return 0
+  challenge_running && return 0
+  local r
+  r=$(cat "$CH_RESULT"); mv -f "$CH_RESULT" "$DONE/$(nl_now)-unlock-result"
+  case $r in
+    ok)
+      ENABLED=0; PP_NIGHT=""; PP_UNTIL=0
+      history_note "Turned off, after typing the words."
+      ui_show off ;;
+    wrong)
+      log "Words window: the words didn't match."
+      ui_show note "The words didn't match, so the lock stays on. 🐱 You can try again from Night Lock." ;;
+    *) log "Words window: kept the lock." ;;
+  esac
+}
+
+# ---- Cat windows ------------------------------------------------------------
+icon() { [ -f "$NL_SHARE/art/$1.icns" ] && echo "$NL_SHARE/art/$1.icns" || echo ""; }
+
+ui_busy() { [ -f "$UI_PID" ] && kill -0 "$(cat "$UI_PID")" 2>/dev/null; }
+
+user_active() {
+  local u i
+  u=$(console_user)
+  case $u in ''|root|loginwindow|_mbsetupuser) return 1 ;; esac
+  i=$(idle_seconds)
+  [[ $i =~ ^[0-9]+$ ]] && [ "$i" -lt "$NL_ACTIVE_SECONDS" ]
+}
+
+# ui_show KIND [TEXT]: one cat window at a time, in the background.
+# ui_show KIND [TEXT] [LS_MODE]
+ui_show() {
+  local kind=$1 text=${2-} lsmode=${3-} t=Night\ Lock msg ic main other="" left why wait=$NL_DIALOG_WAIT
+  local sleeping="sleeping now"
+  if [ "$LS_ON" = 1 ] && [ "$LS_FAILED" != "$NIGHT" ]; then sleeping="offline now"; fi
+  case $kind in
+    warn30|warn5)
+      why=$(postpone_refusal); left=$(postpones_left)
+      [ -z "$why" ] && other="Postpone 1 hour ($left left this week)"
+      main="Okay, winding down 🌙" ;;
+  esac
+  case $kind in
+    warn30) ic=cat-moon
+      msg="Meow! 🐱 In 30 minutes, at $(nl_hm "$EFF_E"), your night lock begins.
+
+Your browsers, chats and AI apps will curl up and go to sleep. That's on purpose: you set this lock to bring your body back to Nature's rhythm, with soft evenings, real darkness and sleep that comes by itself. 🌙
+
+A good moment to finish what you're doing and save your work." ;;
+    warn5) ic=cat-yawn
+      msg="Five more minutes! 😺💤
+
+At $(nl_hm "$EFF_E") the apps go to sleep. Save your work now: any of them still open then gets $(( NL_CLOSE_WARNING / 60 )) more minutes, then closes.
+
+The sun set hours ago and your body already knows it's evening. Tonight, let it lead the way back to Nature's rhythm. 🌿" ;;
+    night) ic=cat-sleep; main="Goodnight 🌙"
+      msg="Lights out, little human. 🐈🌙
+
+The night lock is on until $END. Your browsers, chats and AI apps are $sleeping.
+
+Dim the lights, read something on paper, stretch, breathe. Every calm evening brings your body a bit closer to Nature's rhythm. 💛" ;;
+    closed) ic=cat-sleep; main="Okay 💤"
+      msg="Shh... $text is sleeping. 😴🐾
+
+It's night lock time until $END. You set this lock so your body can follow Nature's rhythm again, and the cats are guarding your rest.
+
+It wakes up again in the morning." ;;
+    off) ic=cat-sun; main="Okay 🐱"
+      msg="Night Lock is off. ☀️
+
+The words matched, so the apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
+    closing) ic=cat-yawn; main="Saving now 💾"; wait=$(( NL_CLOSE_WARNING + 10 ))
+      if [ "$lsmode" = 1 ]; then
+        msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
+
+Save anything you need now. 💾
+
+It's so their internet can be switched off for the night. You can open them again afterwards: they'll work, just offline, until $END."
+      else
+        msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
+
+Save anything you need now. 💾
+
+Then they sleep until $END, so your evening can follow Nature's rhythm. 🌙"
+      fi ;;
+    note) ic=cat-moon; main="Okay 🐱"; msg=$text ;;
+  esac
+  (
+    out=$(dialog "$t" "$msg" "$(icon "$ic")" "$main" "$other" "$wait" "")
+    case $out in
+      Postpone*) printf 'postpone\n' | nl_write "$NL_REQ/.ui-postpone" 644 \
+                   && mv -f "$NL_REQ/.ui-postpone" "$NL_REQ/$(nl_now)-ui.req" ;;
+    esac
+  ) &
+  echo $! > "$UI_PID"
+  [ -n "$FAKE" ] && wait
+  return 0
+}
+
+warnings() {
+  local left need=0
+  [ "$ENABLED" = 1 ] || return 0
+  [ -n "${CLOSING_NOW-}" ] && return 0
+  ui_busy && return 0
+  if [ "$BLOCKING" = 1 ]; then
+    if [ "$NIGHT_TARGET" != "$EFF_E" ] && [ $(( NOW - EFF_E )) -lt 3600 ] && user_active; then
+      NIGHT_TARGET=$EFF_E; LAST_NOTE=$NOW
+      ui_show night
+    fi
+    return 0
+  fi
+  left=$(( EFF_E - NOW ))
+  [ "$left" -gt 0 ] || return 0
+  if [ "$left" -le $(( NL_WARN_LAST * 60 )) ]; then need=5
+  elif [ "$left" -le $(( NL_WARN_FIRST * 60 )) ]; then need=30; fi
+  [ "$need" -gt 0 ] || return 0
+  if [ "$WARN_TARGET" != "$EFF_E" ] || { [ "$WARN_LEVEL" = 30 ] && [ "$need" = 5 ]; }; then
+    user_active || return 0
+    WARN_TARGET=$EFF_E; WARN_LEVEL=$need
+    ui_show "warn$need"
+  fi
+}
+
+# ---- Little Snitch: no internet for the apps --------------------------------
+# Little Snitch's Terminal tool can only save and restore all its rules at once.
+# So each change is: save a copy, add or remove Night Lock's own rules (marked
+# by their notes), restore, and read the rules back to check. If anything
+# fails, the saved copy goes back and the apps are closed instead.
+
+# Little Snitch is used when it's here and the install test didn't fail.
+ls_wanted() {
+  [ "$NL_USE_LITTLESNITCH" = 1 ] && ls_cli > /dev/null \
+    && [ "$(cat "$LSDIR/test-result" 2>/dev/null)" != failed ]
+}
+
+ls_export() { # FILE
+  local cli
+  cli=$(ls_cli) || return 1
+  rm -f "$1"
+  limited "$cli" export-model "$1" && [ -s "$1" ]
+}
+
+ls_restore() { # FILE
+  local cli
+  cli=$(ls_cli) || return 1
+  limited "$cli" restore-model "$1"
+}
+
+# The program files to cut off: each app's main program, found in the usual
+# app folders and among the running programs.
+app_paths() {
+  local names name rest dir home pid path
+  names=$(target_names)
+  home=$(nl_get "$NL_PRIV/owner" home)
+  {
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      rest="$NL_APP_DIRS:$home/Applications"
+      while [ -n "$rest" ]; do
+        dir=${rest%%:*}; [ "$dir" = "$rest" ] && rest="" || rest=${rest#*:}
+        [ -n "$dir" ] && [ -d "$NL_ROOT$dir/$name.app" ] && bundle_exe "$NL_ROOT$dir/$name.app"
+      done
+    done <<< "$names"
+    while read -r pid path; do
+      while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        case $path in *"/$name.app/Contents/MacOS/"*)
+          case ${path#*"/$name.app/Contents/MacOS/"} in */*) ;; *) printf '%s\n' "$path" ;; esac ;;
+        esac
+      done <<< "$names"
+    done <<< "$(processes)"
+  } | awk '!seen[$0]++'
+}
+
+ls_apply() {
+  local paths=() p n
+  mkdir -p "$LSDIR"; chmod 700 "$LSDIR"
+  while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done <<< "$(app_paths)"
+  [ "${#paths[@]}" -gt 0 ] || { log "Little Snitch: none of the apps is installed, nothing to block."; return 1; }
+  ls_export "$LSDIR/before-night.json" || { log "Little Snitch didn't hand over its rules. Is 'Allow access via Terminal' on in its Security settings?"; return 1; }
+  ls_js add "$LSDIR/before-night.json" "$LSDIR/night.json" "${paths[@]}" >> "$NL_LOG" 2>&1 \
+    || { log "Little Snitch: couldn't add the night rules to its rules file."; return 1; }
+  if ls_restore "$LSDIR/night.json" && ls_export "$LSDIR/check.json" \
+      && n=$(ls_js count "$LSDIR/check.json") && [ "$n" -ge 1 ]; then
+    printf '%s\n' "${paths[@]}" > "$LSDIR/paths.txt"
+    log "Little Snitch: blocked the internet of ${#paths[@]} programs."
+    return 0
+  fi
+  log "Little Snitch didn't keep the night rules. Putting its own rules back."
+  ls_restore "$LSDIR/before-night.json"
+  return 1
+}
+
+ls_remove() {
+  local n
+  ls_export "$LSDIR/before-morning.json" || return 1
+  ls_js remove "$LSDIR/before-morning.json" "$LSDIR/morning.json" >> "$NL_LOG" 2>&1 || return 1
+  ls_restore "$LSDIR/morning.json" && ls_export "$LSDIR/check.json" \
+    && n=$(ls_js count "$LSDIR/check.json") && [ "$n" = 0 ]
+}
+
+ls_count() {
+  ls_export "$LSDIR/check.json" && ls_js count "$LSDIR/check.json"
+}
+
+# The installer's test: add a rule for a program that doesn't exist, check that
+# Little Snitch keeps it, take it out again. Prints plain words.
+test_littlesnitch() {
+  local n
+  mkdir -p "$LSDIR"; chmod 700 "$LSDIR"
+  if ! ls_cli > /dev/null; then
+    echo "Little Snitch isn't installed, so Night Lock will close the apps at night instead."
+    echo none > "$LSDIR/test-result"; return 0
+  fi
+  if ! ls_export "$LSDIR/test-before.json"; then
+    echo "Little Snitch didn't let Night Lock in. Open Little Snitch › Settings › Security,"
+    echo "turn on \"Allow access via Terminal\", then run the installer again."
+    echo "Until then, Night Lock closes the apps at night instead."
+    echo failed > "$LSDIR/test-result"; return 1
+  fi
+  log "Little Snitch rules file: $(ls_js describe "$LSDIR/test-before.json" 2>&1)"
+  if ls_js test-add "$LSDIR/test-before.json" "$LSDIR/test.json" \
+        "/Applications/Night Lock Test.app/Contents/MacOS/Night Lock Test" >> "$NL_LOG" 2>&1 \
+      && ls_restore "$LSDIR/test.json" && ls_export "$LSDIR/test-check.json" \
+      && n=$(ls_js test-count "$LSDIR/test-check.json") && [ "$n" = 1 ] \
+      && ls_js test-remove "$LSDIR/test-check.json" "$LSDIR/test-after.json" >> "$NL_LOG" 2>&1 \
+      && ls_restore "$LSDIR/test-after.json" && ls_export "$LSDIR/test-check.json" \
+      && n=$(ls_js test-count "$LSDIR/test-check.json") && [ "$n" = 0 ]; then
+    echo "✅ Little Snitch works with Night Lock: at night the apps lose their internet and stay open."
+    echo ok > "$LSDIR/test-result"; return 0
+  fi
+  ls_restore "$LSDIR/test-before.json"
+  echo "⚠️  Little Snitch didn't take Night Lock's test rule, so your Little Snitch rules were put back"
+  echo "   as they were. Night Lock will close the apps at night instead. Details are in the run log."
+  echo failed > "$LSDIR/test-result"; return 1
+}
+
+# ---- Closing the apps -------------------------------------------------------
+# All the program names to watch, one per line ("All browsers" becomes each browser).
+target_names() {
+  printf '%s\n' "$APPS" | tr '|' '\n' | while IFS= read -r a; do [ -n "$a" ] && nl_expand "$a"; done
+}
+
+tok_get() { # LIST KEY -> value of KEY:value in a space-separated list
+  local tok
+  for tok in $1; do [ "${tok%%:*}" = "$2" ] && { printf '%s\n' "${tok#*:}"; return 0; }; done
+  return 1
+}
+
+add_once() { # LIST ITEM -> comma list with ITEM added once
+  case ",$1," in *",$2,"*) printf '%s' "$1" ;; *) printf '%s' "${1:+$1,}$2" ;; esac
+}
+
+# During the lock: with Little Snitch working, only programs that were already
+# running when the rules went on are closed once (so their open connections
+# end); they can be opened again, offline. Without it, every listed app is
+# closed. Either way an app gets a few minutes' warning before it first closes.
+enforce() {
+  local names pid path name t dl found bundle lsmode=0 newterms="" newcw="" newpre=""
+  local warn_list="" closed="" n
+  CLOSING_NOW=""
+  if [ "$BLOCKING" != 1 ]; then
+    TERMS=""; CW=""; PRE=""
+    if [ "$LS_ON" = 1 ] && [ $(( NOW - LS_LAST )) -ge "$NL_LS_CHECK_SECONDS" ]; then
+      LS_LAST=$NOW
+      if ls_remove; then LS_ON=0; log "Little Snitch: the night rules are off. Good morning."
+      else log "Little Snitch: couldn't take the night rules off yet; trying again in a minute."; fi
+    fi
+    return 0
+  fi
+  if [ "$CLOSED_NIGHT" != "$NIGHT" ]; then CLOSED_NIGHT=$NIGHT; CLOSED_APPS=""; fi
+  names=$(target_names)
+
+  if [ "$LS_FAILED" != "$NIGHT" ] && ls_wanted; then
+    if [ "$LS_ON" != 1 ]; then
+      LS_LAST=$NOW
+      if ls_apply; then
+        LS_ON=1
+        # Programs already running keep their connections: they restart once.
+        while read -r pid path; do
+          [[ $pid =~ ^[0-9]+$ ]] || continue
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            case $path in *"/$name.app/Contents/"*) newpre="$newpre $pid"; break ;; esac
+          done <<< "$names"
+        done <<< "$(processes)"
+        PRE=${newpre# }; newpre=""
+      else
+        LS_FAILED=$NIGHT
+        history_note "Little Snitch couldn't block the apps tonight, so they close instead."
+      fi
+    elif [ $(( NOW - LS_LAST )) -ge "$NL_LS_CHECK_SECONDS" ]; then
+      LS_LAST=$NOW
+      n=$(ls_count) || n=0
+      if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -lt 1 ]; then
+        LS_FAILED=$NIGHT
+        history_note "Little Snitch's night rules were gone, so the apps close instead tonight."
+      fi
+    fi
+  fi
+  [ "$LS_ON" = 1 ] && [ "$LS_FAILED" != "$NIGHT" ] && lsmode=1
+
+  while read -r pid path; do
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    found=""
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      case $path in *"/$name.app/Contents/"*) found=$name; break ;; esac
+    done <<< "$names"
+    [ -n "$found" ] || continue
+    if [ "$lsmode" = 1 ]; then
+      bundle="${path%%"/$found.app/Contents/"*}/$found.app"
+      case " $PRE " in
+        *" $pid "*) newpre="$newpre $pid" ;;     # running since before the rules: restart once
+        *) grep -Fq "$bundle/Contents/MacOS/" "$LSDIR/paths.txt" 2>/dev/null && continue ;;
+      esac
+    fi
+    t=$(tok_get "$TERMS" "$pid") || t=""
+    if [ -n "$t" ]; then
+      [ $(( NOW - t )) -ge "$NL_KILL_GRACE" ] && stop_process KILL "$pid"
+      newterms="$newterms $pid:$t"; continue
+    fi
+    if [ "$lsmode" != 1 ] && case "|$CLOSED_APPS|" in *"|$found|"*) true ;; *) false ;; esac; then
+      # Closed once tonight already, with a warning: it goes straight back to sleep.
+      stop_process TERM "$pid"; newterms="$newterms $pid:$NOW"
+      closed=$(add_once "$closed" "$found"); continue
+    fi
+    dl=$(tok_get "$CW" "$pid") || dl=""
+    if [ -z "$dl" ]; then
+      dl=$(( NOW + NL_CLOSE_WARNING ))
+      warn_list=$(add_once "$warn_list" "$found")
+    fi
+    if [ "$NOW" -ge "$dl" ]; then
+      stop_process TERM "$pid"; newterms="$newterms $pid:$NOW"
+      [ "$lsmode" != 1 ] && CLOSED_APPS="${CLOSED_APPS:+$CLOSED_APPS|}$found"
+    else
+      newcw="$newcw $pid:$dl"
+    fi
+  done <<< "$(processes)"
+  TERMS=${newterms# }; CW=${newcw# }
+  [ "$lsmode" = 1 ] && PRE=${newpre# }
+  CLOSED_APPS=$(printf '%s' "$CLOSED_APPS" | tr '|' '\n' | awk 'NF && !s[$0]++' | tr '\n' '|' | sed 's/|$//')
+
+  if [ -n "$warn_list" ]; then
+    log "Closing in ${NL_CLOSE_WARNING}s: $warn_list"
+    CLOSING_NOW=1
+    ui_show closing "$(printf '%s' "$warn_list" | sed 's/,/, /g')" "$lsmode"
+  fi
+  if [ -n "$closed" ]; then
+    log "Closed again: $closed"
+    if [ -z "$CLOSING_NOW" ] && [ $(( NOW - LAST_NOTE )) -ge "$NL_NOTE_GAP" ] && ! ui_busy && user_active; then
+      LAST_NOTE=$NOW
+      ui_show closed "$(printf '%s' "$closed" | sed 's/,/, /g')"
+    fi
+  fi
+}
+
+# ---- Status for the app -----------------------------------------------------
+LAST_STATUS=""
+write_status() {
+  local left why summary facts
+  left=$(postpones_left); why=$(postpone_refusal)
+  facts=$(
+    printf 'enabled=%s\nblocking=%s\nstart=%s\nend=%s\nwords=%s\napps=%s\n' \
+      "$ENABLED" "$BLOCKING" "$START" "$END" "$WORDS" "$APPS"
+    printf 'tonight_start=%s\npostpones_left=%s\ncan_postpone=%s\n' \
+      "$(nl_hm "$EFF_E")" "$left" "$([ -z "$why" ] && echo yes || echo no)"
+    printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
+  )
+  if [ "$ENABLED" != 1 ]; then
+    summary="Night Lock is off. 🐱
+
+Turn it on to put your browsers, chats and AI apps to sleep every night, so your body can follow Nature's rhythm."
+  else
+    if [ "$BLOCKING" = 1 ]; then
+      summary="It's night lock time until $END. 😴 Your apps are sleeping."
+    elif [ "$EFF_E" != "$START_E" ]; then
+      summary="Night Lock is on. 🌙 Tonight's lock is postponed to $(nl_hm "$EFF_E"), until $END."
+    else
+      summary="Night Lock is on. 🌙 The apps sleep from $START until $END."
+    fi
+    if ls_wanted; then
+      summary="$summary
+At night the apps stay open without internet (Little Snitch); if that ever fails, they close instead."
+    else
+      summary="$summary
+At night the apps close, after $(( NL_CLOSE_WARNING / 60 )) minutes to save your work."
+    fi
+    summary="$summary
+
+Sleeping apps: $(apps_pretty).
+Postpones left this week: $left of $NL_POSTPONES_PER_WEEK.
+Turning it off takes typing $WORDS random words."
+  fi
+  [ "$facts$summary" = "$LAST_STATUS" ] && [ -f "$NL_PUB/status" ] && return 0
+  printf '%s\n' "$facts" | nl_write "$NL_PUB/status" 644
+  printf '%s\n' "$summary" | nl_write "$NL_PUB/summary.txt" 644
+  LAST_STATUS=$facts$summary
+}
+
+# ---- Main -------------------------------------------------------------------
+setup_dirs() {
+  mkdir -p "$NL_PRIV" "$NL_PUB" "$NL_REQ" "$DONE" "$(dirname "$NL_LOG")"
+  chmod 700 "$NL_PRIV"; chmod 755 "$NL_PUB"; chmod 1733 "$NL_REQ"
+  touch "$NL_LOG"; chmod 644 "$NL_LOG"
+}
+
+one_pass() {
+  load
+  compute
+  read_requests
+  read_challenge_result
+  compute
+  enforce
+  warnings
+  save_state
+  write_status
+}
+
+setup_dirs
+if [ -n "$TEST_LS" ]; then load; test_littlesnitch; exit $?; fi
+[ -n "$ONCE" ] || log "Started."
+while :; do
+  one_pass
+  [ -n "$ONCE" ] && break
+  sleep "$NL_LOOP_SECONDS"
+done

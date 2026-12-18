@@ -1,0 +1,165 @@
+-- Night Lock, the app. The installer compiles this into /Applications/Night Lock.app.
+-- It only asks: every change goes through the nightlock helper to the
+-- background job, which checks it. Kept to plain ASCII on purpose.
+property cli : "/Library/Application Support/Night Lock/bin/nightlock"
+property iconPath : "/Library/Application Support/Night Lock/share/art/icon.icns"
+property anotherApp : "Another app..."
+
+on run
+	try
+		set summary to runCli("status")
+		set isOn to (runCli("get enabled") is "1")
+	on error
+		catWindow("Night Lock isn't installed yet. Double-click Install Night Lock.command first.", {"OK"})
+		return
+	end try
+	if isOn then
+		set choices to {}
+		if runCli("get can_postpone") is "yes" then set end of choices to "Postpone tonight's lock by 1 hour"
+		set end of choices to "Add an app to the lock"
+		set end of choices to "Turn the lock off (type the words)"
+		activate
+		set picked to choose from list choices with title "Night Lock" with prompt summary OK button name "Go" cancel button name "Close"
+		if picked is false then return
+		set picked to item 1 of picked
+		if picked starts with "Postpone" then
+			catWindow(tryCli("postpone"), {"OK"})
+		else if picked starts with "Add" then
+			addApps()
+		else
+			-- The background job opens the words window by itself.
+			tryCli("unlock")
+		end if
+	else
+		if catWindow(summary, {"Close", "Turn on..."}) is "Turn on..." then turnOn()
+	end if
+end run
+
+-- A window with the Night Lock cat; returns the button pressed.
+on catWindow(theMessage, theButtons)
+	activate
+	set theIcon to missing value
+	try
+		set theIcon to (POSIX file iconPath) as alias
+	end try
+	if theIcon is missing value then
+		set r to display dialog theMessage with title "Night Lock" buttons theButtons default button (count of theButtons) with icon note
+	else
+		set r to display dialog theMessage with title "Night Lock" buttons theButtons default button (count of theButtons) with icon theIcon
+	end if
+	return button returned of r
+end catWindow
+
+-- Runs the helper; stops with an error when it fails.
+on runCli(args)
+	return do shell script (quoted form of cli) & " " & args
+end runCli
+
+-- Runs the helper; returns its message either way.
+on tryCli(args)
+	try
+		return do shell script (quoted form of cli) & " " & args
+	on error errMsg
+		return errMsg
+	end try
+end tryCli
+
+on quotedList(theItems)
+	set s to ""
+	repeat with x in theItems
+		set s to s & " " & quoted form of (x as text)
+	end repeat
+	return s
+end quotedList
+
+on joinList(theItems)
+	set s to ""
+	repeat with x in theItems
+		if s is "" then
+			set s to (x as text)
+		else
+			set s to s & ", " & (x as text)
+		end if
+	end repeat
+	return s
+end joinList
+
+-- Turns "Another app..." into the apps you pick in the Finder.
+on pickedNames(picked)
+	set names to {}
+	repeat with x in picked
+		set x to x as text
+		if x is anotherApp then
+			try
+				set chosen to choose application with title "Night Lock" with prompt "Pick the apps to put to sleep at night:" with multiple selections allowed as alias
+				repeat with a in chosen
+					set end of names to (do shell script "basename " & quoted form of (POSIX path of a) & " .app")
+				end repeat
+			end try
+		else
+			set end of names to x
+		end if
+	end repeat
+	return names
+end pickedNames
+
+on addApps()
+	set current to paragraphs of runCli("get apps")
+	set choices to {}
+	repeat with g in paragraphs of runCli("groups")
+		if current does not contain (g as text) then set end of choices to (g as text)
+	end repeat
+	set end of choices to anotherApp
+	activate
+	set picked to choose from list choices with title "Night Lock" with prompt "Which apps should also sleep at night?" OK button name "Add" cancel button name "Cancel" with multiple selections allowed
+	if picked is false then return
+	set names to pickedNames(picked)
+	if names is {} then return
+	catWindow(tryCli("add" & quotedList(names)), {"OK"})
+end addApps
+
+on askTime(thePrompt, defaultTime)
+	repeat
+		activate
+		set t to text returned of (display dialog thePrompt with title "Night Lock" default answer defaultTime buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		try
+			return runCli("check-time " & quoted form of t)
+		on error
+			catWindow("\"" & t & "\" doesn't look like a time. Please write it like 21:30.", {"OK"})
+		end try
+	end repeat
+end askTime
+
+on askWords(defaultWords)
+	repeat
+		activate
+		set w to text returned of (display dialog "How many random words should you have to type to turn the lock off?" & return & return & "More words make it harder to give in on a weak evening. Between 5 and 300." with title "Night Lock" default answer defaultWords buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		try
+			runCli("check-words " & quoted form of w)
+			return w
+		on error
+			catWindow("Please type a number between 5 and 300.", {"OK"})
+		end try
+	end repeat
+end askWords
+
+on turnOn()
+	set defaults to paragraphs of runCli("get apps")
+	set choices to paragraphs of runCli("groups")
+	repeat with d in defaults
+		if choices does not contain (d as text) then set end of choices to (d as text)
+	end repeat
+	set end of choices to anotherApp
+	activate
+	set picked to choose from list choices with title "Night Lock" with prompt "Which apps should go to sleep at night? Hold Command to pick several." default items defaults OK button name "Next" cancel button name "Cancel" with multiple selections allowed
+	if picked is false then return
+	set names to pickedNames(picked)
+	if names is {} then return
+	set startTime to askTime("When should the lock start each night? Use 24-hour time, like 21:30.", runCli("get start"))
+	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
+	set w to askWords(runCli("get words"))
+	set msg to "Ready?" & return & return & "Every night from " & startTime & " to " & endTime & ", these apps sleep: " & joinList(names) & "." & return & return & "You can postpone the lock by an hour twice a week. To turn it off, you'll have to type " & w & " random words."
+	if catWindow(msg, {"Cancel", "Turn it on"}) is "Turn it on" then
+		catWindow(tryCli("on " & quoted form of startTime & " " & quoted form of endTime & " " & quoted form of w & quotedList(names)), {"OK"})
+	end if
+end turnOn
