@@ -116,7 +116,7 @@ Leave a space before each `#`. An app's package name is at the end of its Play S
 | `BANK_APPS` | Nubank | Bank apps that refuse to open while the lock is on. Opening one through **Open bank app** switches Feed Guard and Watch Limit off for 10 minutes. `none` = banking mode off |
 | `NEWS_SITES` | Feed Guard's list | Sites blocked in Firefox for 2.5 hours after you wake up. Each one covers its subdomains. `none` = no sites |
 | `NEWS_APPS` | Feed Guard's list | News apps paused during that time, besides apps that call themselves news apps |
-| `ADDON_FILE` | only `apks` | A signed `.xpi`, or a folder of them. The newest signed version goes on the phone |
+| `ADDON_FILE` | only `apks` | A signed `.xpi`, or a folder of them. The newest signed version goes on the phone. A name on its own (`NSFW-blocker`) is looked for next to `my-phone.conf` and in each folder above it, so moving the whole folder doesn't break it |
 | `ADDON_PAGE` | nothing | Only when there's no `.xpi`: the add-on's page for the kit to open in Firefox |
 | `USE_OWNDROID_API` | `yes` | `no` = you switch the step 10 restrictions on in OwnDroid yourself, from the list the kit shows |
 

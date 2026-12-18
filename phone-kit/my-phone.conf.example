@@ -107,7 +107,9 @@ NEWS_APPS=
 # Where the signed add-on (.xpi) is kept on this Mac: a file, or a folder.
 # The kit puts the newest signed version on the phone, and again whenever a
 # newer one turns up. File names don't matter. Empty = only .xpi files in apks.
-# For example: ADDON_FILE=~/Claude Projects/Scripts/Finished/NSFW-blocker
+# A name on its own (like NSFW-blocker) is looked for next to this file, then in
+# each folder above it, so it still works after you move the whole folder.
+# For example: ADDON_FILE=NSFW-blocker
 ADDON_FILE=
 
 # Only used when there's no .xpi: the add-on's page on addons.mozilla.org,
