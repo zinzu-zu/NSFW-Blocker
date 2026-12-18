@@ -72,31 +72,31 @@ PS
 clear_fakes; at "2026-12-14 21:30"; pass
 check "blocking at 21:30" '[ "$(status blocking)" = 1 ]'
 check "nothing closes without a warning" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
-check "a save-your-work cat names the apps" 'dialogs | grep -q "Safari, Telegram, Claude, Google Chrome will close in 1 minute"'
-clear_fakes; at "2026-12-14 21:30:40"; pass
-check "still open during the minute, and warned once" '[ ! -s "$NIGHTLOCK_FAKE/kills" ] && ! dialogs | grep -q "close in 1 minute"'
+check "a save-your-work cat names the apps" 'dialogs | grep -q "Safari, Telegram, Claude, Google Chrome will close in 3 minutes"'
+clear_fakes; at "2026-12-14 21:32:40"; pass
+check "still open during the minute, and warned once" '[ ! -s "$NIGHTLOCK_FAKE/kills" ] && ! dialogs | grep -q "close in 3 minutes"'
 check "goodnight cat once the warning is read" 'dialogs | grep -q "Lights out"'
-clear_fakes; at "2026-12-14 21:31"; pass
+clear_fakes; at "2026-12-14 21:33"; pass
 check "closes them after the minute" 'grep -q "kill -TERM 101" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 102" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 104" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 106" "$NIGHTLOCK_FAKE/kills"'
 check "leaves other apps alone" '! grep -qE " (103|105)$" "$NIGHTLOCK_FAKE/kills"'
-clear_fakes; at "2026-12-14 21:31:03"; pass
+clear_fakes; at "2026-12-14 21:33:03"; pass
 check "no force-quit before the grace time" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
-at "2026-12-14 21:31:06"; pass
+at "2026-12-14 21:33:06"; pass
 check "force-quits what didn't close" 'grep -q "kill -KILL 101" "$NIGHTLOCK_FAKE/kills"'
 printf '  201 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp\n' > "$NIGHTLOCK_FAKE/ps"
 clear_fakes; at "2026-12-14 23:00"; pass
-check "an app first opened later gets its own warning" 'dialogs | grep -q "WhatsApp will close in 1 minute" && [ ! -s "$NIGHTLOCK_FAKE/kills" ]'
-at "2026-12-14 23:01"; pass
-check "and closes a minute later" 'grep -q "kill -TERM 201" "$NIGHTLOCK_FAKE/kills"'
+check "an app first opened later gets its own warning" 'dialogs | grep -q "WhatsApp will close in 3 minutes" && [ ! -s "$NIGHTLOCK_FAKE/kills" ]'
+at "2026-12-14 23:03"; pass
+check "and closes three minutes later" 'grep -q "kill -TERM 201" "$NIGHTLOCK_FAKE/kills"'
 printf '  202 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp\n' > "$NIGHTLOCK_FAKE/ps"
-clear_fakes; at "2026-12-14 23:02"; pass
+clear_fakes; at "2026-12-14 23:04"; pass
 check "reopened the same night, it closes at once" 'grep -q "kill -TERM 202" "$NIGHTLOCK_FAKE/kills"'
 check "with a sleeping-cat note" 'dialogs | grep -q "WhatsApp is sleeping"'
 printf '  203 /Applications/WhatsApp.app/Contents/MacOS/WhatsApp\n' > "$NIGHTLOCK_FAKE/ps"
-clear_fakes; at "2026-12-14 23:02:20"; pass
+clear_fakes; at "2026-12-14 23:04:20"; pass
 check "notes at most once a minute" 'grep -q "kill -TERM 203" "$NIGHTLOCK_FAKE/kills" && [ -z "$(dialogs)" ]'
 out=$(cli postpone)
-check "postpone during the lock gives an hour from now" 'grep -q "starts at 00:02" <<< "$out" && [ "$(status blocking)" = 0 ]'
+check "postpone during the lock gives an hour from now" 'grep -q "starts at 00:04" <<< "$out" && [ "$(status blocking)" = 0 ]'
 : > "$NIGHTLOCK_FAKE/ps"
 at "2026-12-15 06:29"; pass
 check "still locked at 06:29" '[ "$(status blocking)" = 1 ]'
@@ -160,17 +160,17 @@ check "status says the apps stay open offline" 'grep -q "stay open without inter
 printf '  301 %s\n  302 %s\n' "$R/Applications/Safari.app/Contents/MacOS/Safari" "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
 clear_fakes; at "2026-12-23 21:30"; pass
 check "night rules go into Little Snitch" '[ "$(model | grep -c "no internet at night")" = 3 ] && model | grep -q "my own rule"'
-check "open apps get the save-your-work cat, offline wording" 'dialogs | grep -q "Safari, Telegram will close in 1 minute" && dialogs | grep -q "just offline"'
-clear_fakes; at "2026-12-23 21:31"; pass
+check "open apps get the save-your-work cat, offline wording" 'dialogs | grep -q "Safari, Telegram will close in 3 minutes" && dialogs | grep -q "just offline"'
+clear_fakes; at "2026-12-23 21:33"; pass
 check "they restart once" 'grep -q "kill -TERM 301" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 302" "$NIGHTLOCK_FAKE/kills"'
 printf '  311 %s\n  312 %s\n  313 /Users/me/Downloads/Signal.app/Contents/MacOS/Signal\n' "$R/Applications/Safari.app/Contents/MacOS/Safari" "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
-clear_fakes; at "2026-12-23 21:31:30"; pass
+clear_fakes; at "2026-12-23 21:33:30"; pass
 check "reopened apps may stay open, offline" '! grep -qE "kill -TERM (311|312)" "$NIGHTLOCK_FAKE/kills" 2>/dev/null'
-check "a copy Little Snitch doesn't cover gets warned" 'dialogs | grep -q "Signal will close in 1 minute"'
+check "a copy Little Snitch doesn't cover gets warned" 'dialogs | grep -q "Signal will close in 3 minutes"'
 node share/ls-rules.js remove "$NIGHTLOCK_FAKE/lsmodel.json" "$NIGHTLOCK_FAKE/lsmodel.json" > /dev/null
 clear_fakes; at "2026-12-23 21:40"; pass
-check "rules removed by hand: the apps close instead" 'dialogs | grep -q "Safari, Telegram will close in 1 minute" && grep -q "rules were gone" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
-at "2026-12-23 21:41"; pass
+check "rules removed by hand: the apps close instead" 'dialogs | grep -q "Safari, Telegram will close in 3 minutes" && grep -q "rules were gone" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+at "2026-12-23 21:43"; pass
 check "and do close" 'grep -q "kill -TERM 311" "$NIGHTLOCK_FAKE/kills"'
 : > "$NIGHTLOCK_FAKE/ps"
 node share/ls-rules.js add "$NIGHTLOCK_FAKE/lsmodel.json" "$NIGHTLOCK_FAKE/lsmodel.json" /x > /dev/null
@@ -179,7 +179,7 @@ check "morning: night rules out, your own rules kept" '! model | grep -q "no int
 touch "$NIGHTLOCK_FAKE/ls-noaccess"
 printf '  321 %s\n' "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
 clear_fakes; at "2026-12-24 21:30"; pass
-check "Little Snitch refusing means closing, with the warning" 'dialogs | grep -q "Telegram will close in 1 minute" && grep -q "couldn.t block" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+check "Little Snitch refusing means closing, with the warning" 'dialogs | grep -q "Telegram will close in 3 minutes" && grep -q "couldn.t block" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
 rm -f "$NIGHTLOCK_FAKE/ls-noaccess" "$NIGHTLOCK_FAKE/littlesnitch"; : > "$NIGHTLOCK_FAKE/ps"
 at "2026-12-25 10:00"; pass
 

@@ -5,7 +5,7 @@
 #      (turn on, add an app, postpone, start the words window);
 #   2. during the night, takes the listed apps' internet away with Little Snitch
 #      (when it's installed and allows Terminal access), or else closes them,
-#      always with a one-minute "save your work" cat first;
+#      always with a three-minute "save your work" cat first;
 #   3. shows the cat windows: 30 and 5 minutes before (only if you're using
 #      the Mac), at lock time, and when it closes an app;
 #   4. writes the status the app shows.
@@ -431,7 +431,7 @@ A good moment to finish what you're doing and save your work." ;;
     warn5) ic=cat-yawn
       msg="Five more minutes! 😺💤
 
-At $(nl_hm "$EFF_E") the apps go to sleep. Save your work now: any of them still open then gets one more minute, then closes.
+At $(nl_hm "$EFF_E") the apps go to sleep. Save your work now: any of them still open then gets $(( NL_CLOSE_WARNING / 60 )) more minutes, then closes.
 
 The sun set hours ago and your body already knows it's evening. Tonight, let it lead the way back to Nature's rhythm. 🌿" ;;
     night) ic=cat-sleep; main="Goodnight 🌙"
@@ -452,13 +452,13 @@ It wakes up again in the morning." ;;
 The words matched, so the apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
     closing) ic=cat-yawn; main="Saving now 💾"; wait=$(( NL_CLOSE_WARNING + 10 ))
       if [ "$lsmode" = 1 ]; then
-        msg="Psst! 🐱 $text will close in 1 minute.
+        msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
 
 Save anything you need now. 💾
 
 It's so their internet can be switched off for the night. You can open them again afterwards: they'll work, just offline, until $END."
       else
-        msg="Psst! 🐱 $text will close in 1 minute.
+        msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
 
 Save anything you need now. 💾
 
@@ -635,7 +635,7 @@ add_once() { # LIST ITEM -> comma list with ITEM added once
 # During the lock: with Little Snitch working, only programs that were already
 # running when the rules went on are closed once (so their open connections
 # end); they can be opened again, offline. Without it, every listed app is
-# closed. Either way an app gets a one-minute warning before it first closes.
+# closed. Either way an app gets a few minutes' warning before it first closes.
 enforce() {
   local names pid path name t dl found bundle lsmode=0 newterms="" newcw="" newpre=""
   local warn_list="" closed="" n
@@ -765,7 +765,7 @@ Turn it on to put your browsers, chats and AI apps to sleep every night, so your
 At night the apps stay open without internet (Little Snitch); if that ever fails, they close instead."
     else
       summary="$summary
-At night the apps close, after a one-minute warning."
+At night the apps close, after $(( NL_CLOSE_WARNING / 60 )) minutes to save your work."
     fi
     summary="$summary
 
