@@ -160,16 +160,16 @@ check "status says the apps stay open offline" 'grep -q "stay open without inter
 printf '  301 %s\n  302 %s\n' "$R/Applications/Safari.app/Contents/MacOS/Safari" "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
 clear_fakes; at "2026-12-23 21:30"; pass
 check "night rules go into Little Snitch" '[ "$(model | grep -c "no internet at night")" = 3 ] && model | grep -q "my own rule"'
-check "open apps get the save-your-work cat, offline wording" 'dialogs | grep -q "Safari, Telegram will close in 3 minutes" && dialogs | grep -q "just offline"'
-clear_fakes; at "2026-12-23 21:33"; pass
-check "they restart once" 'grep -q "kill -TERM 301" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 302" "$NIGHTLOCK_FAKE/kills"'
+check "open apps aren't closed or warned while Little Snitch works" '[ ! -s "$NIGHTLOCK_FAKE/kills" ] && ! dialogs | grep -q "will close"'
+check "goodnight says the apps are offline" 'dialogs | grep -q "offline now"'
+clear_fakes; at "2026-12-23 21:35"; pass
+check "still open minutes later" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
 printf '  311 %s\n  312 %s\n  313 /Users/me/Downloads/Signal.app/Contents/MacOS/Signal\n' "$R/Applications/Safari.app/Contents/MacOS/Safari" "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
-clear_fakes; at "2026-12-23 21:33:30"; pass
-check "reopened apps may stay open, offline" '! grep -qE "kill -TERM (311|312)" "$NIGHTLOCK_FAKE/kills" 2>/dev/null'
-check "a copy Little Snitch doesn't cover gets warned" 'dialogs | grep -q "Signal will close in 3 minutes"'
+clear_fakes; at "2026-12-23 21:36"; pass
+check "a copy Little Snitch didn't know gets its own rule, not closed" 'model | grep -q "Downloads/Signal.app" && [ ! -s "$NIGHTLOCK_FAKE/kills" ]'
 node share/ls-rules.js remove "$NIGHTLOCK_FAKE/lsmodel.json" "$NIGHTLOCK_FAKE/lsmodel.json" > /dev/null
 clear_fakes; at "2026-12-23 21:40"; pass
-check "rules removed by hand: the apps close instead" 'dialogs | grep -q "Safari, Telegram will close in 3 minutes" && grep -q "rules were gone" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+check "rules removed by hand: the apps close instead" 'dialogs | grep -q "Safari, Telegram, Signal will close in 3 minutes" && grep -q "rules were gone" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
 at "2026-12-23 21:43"; pass
 check "and do close" 'grep -q "kill -TERM 311" "$NIGHTLOCK_FAKE/kills"'
 : > "$NIGHTLOCK_FAKE/ps"
@@ -202,6 +202,25 @@ ln -s /etc/passwd "$PUB/requests/1-2-3.req"; pass
 check "a linked request file is skipped" 'grep -q "Skipped a request" "$NIGHTLOCK_ROOT/Library/Logs/Night Lock.log"'
 check "the run log shows up in App Data" '[ "$NIGHTLOCK_ROOT/Library/Logs/Night Lock.log" -ef "$T/home/Claude Projects/App Data/Logs/Night Lock.log" ]'
 check "times are tidied" '[ "$(bash bin/nightlock check-time 9.5)" = "" ] && [ "$(bash bin/nightlock check-time 9:05)" = 09:05 ] && [ "$(bash bin/nightlock check-time 2130)" = 21:30 ]'
+
+# --- Typing the words at night gives the apps their internet back at once -----
+cat > "$NIGHTLOCK_FAKE/littlesnitch" <<FAKELS
+#!/bin/bash
+M="$NIGHTLOCK_FAKE/lsmodel.json"
+case \$1 in
+  export-model) cp "\$M" "\$2" ;;
+  restore-model) cp "\$2" "\$M" ;;
+esac
+FAKELS
+chmod +x "$NIGHTLOCK_FAKE/littlesnitch"
+at "2027-01-04 20:00"; cli on 21:30 06:30 5 Telegram > /dev/null
+printf '  401 %s\n' "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
+at "2027-01-04 21:30"; pass
+check "rules on for the night" 'model | grep -q "no internet at night"'
+clear_fakes; echo @correct > "$NIGHTLOCK_FAKE/answer"
+at "2027-01-04 21:30:20"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/answer"; pass
+check "turning off takes the rules out right away" '[ "$(status enabled)" = 0 ] && ! model | grep -q "no internet at night" && model | grep -q "my own rule"'
+check "and never closed the app" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
 
 rm -rf "$T"
 printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"

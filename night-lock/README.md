@@ -4,8 +4,8 @@ Night Lock puts the apps you pick to sleep every night on your Mac, from 21:30 u
 
 ## What it does
 
-- **At 21:30 the apps lose their internet.** With Little Snitch on the Mac, the apps on your list stay open but can't connect until the morning. Apps that were already open close once (they keep old connections otherwise) and can be opened again, offline. Without Little Snitch, or if its night rules fail or get removed, the apps close instead, and reopening one closes it again with a small sleeping-cat note. Your choice of apps; the first time, Night Lock suggests all browsers, Telegram, WhatsApp, Signal, Claude and ChatGPT.
-- **Three minutes to save your work.** Before any app closes, a cat says "closing in 3 minutes, save anything you need", and the app closes three minutes later. An app you reopen after that, the same night, closes at once.
+- **At 21:30 the apps lose their internet.** With Little Snitch on the Mac, the apps on your list stay open but can't connect until the morning; nothing is closed. Without Little Snitch, or if its night rules fail or get removed, the apps close instead, and reopening one closes it again with a small sleeping-cat note. Your choice of apps; the first time, Night Lock suggests all browsers, Telegram, WhatsApp, Signal, Claude and ChatGPT.
+- **Three minutes to save your work.** When apps do have to close (no Little Snitch), before any app closes, a cat says "closing in 3 minutes, save anything you need", and the app closes three minutes later. An app you reopen after that, the same night, closes at once.
 - **Two cat warnings before that.** At 21:00 and 21:25 a cat window says the lock is coming. They only show while you're using the Mac (keyboard or mouse touched in the last 2 minutes). If you come back to the Mac at 21:10, the 21:00 cat shows then.
 - **Lights out.** At lock time a sleeping cat says goodnight.
 - **Postpone by 1 hour, twice a week.** From 21:00 on, the warning window and the app have a "Postpone 1 hour" button. It works once a night and twice a week (weeks start on Monday). During the lock, a postpone gives you one hour from that moment.
@@ -59,7 +59,7 @@ Turn the lock off first (by typing the words), then double-click **Uninstall Nig
 
 ## For Claude: how it fits together
 
-- `bin/nightlock-daemon`: the background job (root, launchd, every 3 seconds). Reads requests, adds and removes the Little Snitch rules, closes apps (a three-minute warning, then TERM, then KILL after 5 seconds), shows the cat windows, writes the status. All the rules live here.
+- `bin/nightlock-daemon`: the background job (root, launchd, every 3 seconds). Reads requests, adds and removes the Little Snitch rules, closes apps only without Little Snitch (a three-minute warning, then TERM, then KILL after 5 seconds), shows the cat windows, writes the status. All the rules live here.
 - `share/ls-rules.js`: edits the JSON that `littlesnitch export-model` writes (adds or removes the rules whose notes are Night Lock's) for `restore-model`. Runs as JavaScript for Automation on the Mac, and with node in the tests. Copies of Little Snitch's rules before each change are in `private/littlesnitch/`.
 - `bin/nightlock`: the helper the app calls (runs as the user). It can only drop requests in `/Users/Shared/Night Lock/requests`; the daemon checks each one. The words for turning off never leave the daemon: it shows them itself and compares what was typed.
 - `bin/nightlock-lib.sh`: settings (all constants at the top) and shared helpers. Bash 3.2, since that's the macOS bash.
@@ -71,6 +71,7 @@ Turn the lock off first (by typing the words), then double-click **Uninstall Nig
 
 - **Apps are closed, not cut off from the internet** (2026-12-14): see above. A real per-app internet cut needs a signed Network Extension (a paid Apple developer account) or a third-party firewall.
 - **Little Snitch cuts the internet, closing is the backup** (2026-12-18, owner's choice): the owner has Little Snitch, so the apps stay open offline; closing covers Little Snitch missing, refusing, or its rules being deleted.
+- **No closing at all while Little Snitch works** (2026-12-18, owner's ask): apps open at lock time stay open too. A connection an app already had open may last until it drops by itself; new ones are blocked. A copy of an app in another folder gets its own rule instead of being closed. Typing the words takes the rules out on the same pass.
 - **Three minutes' warning before any app closes** (2026-12-18, owner's ask, first one minute, then three): so nothing unsaved is lost.
 - **Windows are AppleScript dialogs, not SwiftUI** (2026-12-14): they're Apple's own windows, need no compiler on the Mac, and could be built and tested from the cloud without a Mac. A SwiftUI version could replace them later if the dialogs feel too plain.
 - **Requests go through a shared folder, decisions stay in the root job** (2026-12-14): the app never needs an admin password after the install, and nothing the user can write changes the lock except through the daemon's checks.
