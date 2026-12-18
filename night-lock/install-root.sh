@@ -59,7 +59,12 @@ else
 fi
 chown "$OWNER" "$BUILD_LOG" 2>/dev/null || true
 
-# 5. The background job, started now and at every startup.
+# 5. Little Snitch: can Night Lock cut the apps' internet with it?
+say ""
+/bin/bash "$DEST/bin/nightlock-daemon" --test-littlesnitch || true
+say ""
+
+# 6. The background job, started now and at every startup.
 cp "$DEST/share/com.zinzu.nightlock.plist" "$PLIST"
 chown root:wheel "$PLIST"; chmod 644 "$PLIST"
 launchctl bootstrap system "$PLIST"

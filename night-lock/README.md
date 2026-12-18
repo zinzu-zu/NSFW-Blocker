@@ -4,22 +4,25 @@ Night Lock puts the apps you pick to sleep every night on your Mac, from 21:30 u
 
 ## What it does
 
-- **At 21:30 the apps go to sleep.** The apps on your list are closed, and if you open one during the night it closes again within a few seconds, with a small sleeping-cat note. Your choice of apps; the first time, Night Lock suggests all browsers, Telegram, WhatsApp, Signal, Claude and ChatGPT.
+- **At 21:30 the apps lose their internet.** With Little Snitch on the Mac, the apps on your list stay open but can't connect until the morning. Apps that were already open close once (they keep old connections otherwise) and can be opened again, offline. Without Little Snitch, or if its night rules fail or get removed, the apps close instead, and reopening one closes it again with a small sleeping-cat note. Your choice of apps; the first time, Night Lock suggests all browsers, Telegram, WhatsApp, Signal, Claude and ChatGPT.
+- **A minute to save your work.** Before any app closes, a cat says "closing in 1 minute, save anything you need", and the app closes a minute later. An app you reopen after that, the same night, closes at once.
 - **Two cat warnings before that.** At 21:00 and 21:25 a cat window says the lock is coming. They only show while you're using the Mac (keyboard or mouse touched in the last 2 minutes). If you come back to the Mac at 21:10, the 21:00 cat shows then.
 - **Lights out.** At lock time a sleeping cat says goodnight.
 - **Postpone by 1 hour, twice a week.** From 21:00 on, the warning window and the app have a "Postpone 1 hour" button. It works once a night and twice a week (weeks start on Monday). During the lock, a postpone gives you one hour from that moment.
 - **Hard to turn off.** Turning the lock off means typing random words that Night Lock shows you, like Cold Turkey. You pick how many words (5 to 300) before you turn the lock on. The words can't be copied and pasted: they carry invisible characters, so only typing them works. While the lock is on, its times and words can't be changed, and apps can be added but not removed.
 - **The morning end time** is 06:30 unless you pick another one when you turn the lock on.
 
-## Why the apps close instead of losing their internet
+## How the internet is cut
 
-macOS has no built-in way to cut the internet of one app while others keep theirs. Only a firewall app that Apple has approved can do that (Little Snitch, LuLu and the like), and those can't be switched on a timer without extra tricks. So Night Lock keeps the apps closed instead, which works on every Mac with nothing else to install. For browsers and chat apps the result is the same: they can't be used at night.
+macOS has no built-in way to cut the internet of one app while others keep theirs; only a firewall app like Little Snitch can. Little Snitch can't switch rules on a timer, so Night Lock does it: at lock time it adds "deny all connections" rules for your apps to Little Snitch, checks them every minute, and takes them out in the morning. Your own Little Snitch rules stay as they are. If Little Snitch isn't there or refuses, Night Lock closes the apps instead.
+
+For this, Little Snitch needs **Allow access via Terminal** turned on (Little Snitch › Settings › Security). The installer checks it with a test rule for a program that doesn't exist, and says whether it worked.
 
 ## Install
 
 1. Put this folder in `~/Claude Projects/Scripts/Night Lock`.
 2. Double-click **Install Night Lock.command**. If macOS won't open it the first time, right-click it and choose **Open**.
-3. Type your Mac password when it asks. (If your account isn't an administrator, a window asks for an administrator's name and password.)
+3. Type your Mac password when it asks. (If your account isn't an administrator, a window asks for an administrator's name and password.) It then says whether Little Snitch works with Night Lock.
 4. Say **y** to open Night Lock, choose **Turn on...**, and pick your apps, the start and end times, and how many words.
 
 Running the installer again updates Night Lock and keeps your settings. The previous version moves to `~/Claude Projects/Scripts/previous-builds/night-lock-<date>`.
@@ -50,12 +53,14 @@ Turn the lock off first (by typing the words), then double-click **Uninstall Nig
 
 - An administrator can always remove the lock from Terminal. If someone else holds the admin password (like the Reddit lock's setup), the lock is as strong as that password.
 - Changing the Mac's clock or time zone needs an administrator too, but it would move the lock.
-- Only apps are closed. A web page inside another app (for example a link opened in a mail app's preview) isn't.
+- Only the listed apps lose their internet. A web page inside another app (for example a link opened in a mail app's preview) doesn't.
+- Little Snitch's own on/off switch for its network filter can't be seen by Night Lock. If you switch the filter off, the rules are still there but do nothing until you switch it on again.
 - A browser that isn't in `share/apps.txt` isn't covered by "All browsers"; add it with "Another app...".
 
 ## For Claude: how it fits together
 
-- `bin/nightlock-daemon`: the background job (root, launchd, every 3 seconds). Reads requests, closes apps (TERM, then KILL after 5 seconds), shows the cat windows, writes the status. All the rules live here.
+- `bin/nightlock-daemon`: the background job (root, launchd, every 3 seconds). Reads requests, adds and removes the Little Snitch rules, closes apps (a one-minute warning, then TERM, then KILL after 5 seconds), shows the cat windows, writes the status. All the rules live here.
+- `share/ls-rules.js`: edits the JSON that `littlesnitch export-model` writes (adds or removes the rules whose notes are Night Lock's) for `restore-model`. Runs as JavaScript for Automation on the Mac, and with node in the tests. Copies of Little Snitch's rules before each change are in `private/littlesnitch/`.
 - `bin/nightlock`: the helper the app calls (runs as the user). It can only drop requests in `/Users/Shared/Night Lock/requests`; the daemon checks each one. The words for turning off never leave the daemon: it shows them itself and compares what was typed.
 - `bin/nightlock-lib.sh`: settings (all constants at the top) and shared helpers. Bash 3.2, since that's the macOS bash.
 - `share/Night Lock.applescript`: the app, compiled by the installer with `osacompile`. `share/dialog.applescript`: the cat windows. Both are plain ASCII; text with emoji arrives as arguments.
@@ -65,5 +70,7 @@ Turn the lock off first (by typing the words), then double-click **Uninstall Nig
 ### Decisions
 
 - **Apps are closed, not cut off from the internet** (2026-12-14): see above. A real per-app internet cut needs a signed Network Extension (a paid Apple developer account) or a third-party firewall.
+- **Little Snitch cuts the internet, closing is the backup** (2026-12-18, owner's choice): the owner has Little Snitch, so the apps stay open offline; closing covers Little Snitch missing, refusing, or its rules being deleted.
+- **A minute's warning before any app closes** (2026-12-18, owner's ask): so nothing unsaved is lost.
 - **Windows are AppleScript dialogs, not SwiftUI** (2026-12-14): they're Apple's own windows, need no compiler on the Mac, and could be built and tested from the cloud without a Mac. A SwiftUI version could replace them later if the dialogs feel too plain.
 - **Requests go through a shared folder, decisions stay in the root job** (2026-12-14): the app never needs an admin password after the install, and nothing the user can write changes the lock except through the daemon's checks.

@@ -20,6 +20,12 @@ NL_KILL_GRACE=5                 # seconds between asking an app to quit and forc
 NL_NOTE_GAP=60                  # at most one "app is sleeping" cat a minute
 NL_DIALOG_WAIT=600              # a cat window closes by itself after 10 minutes
 NL_LOG_MAX=1000000              # rotate the run log past 1 MB
+NL_CLOSE_WARNING=60             # seconds between "saving time" and closing an app
+NL_USE_LITTLESNITCH=1           # 1: cut the apps' internet with Little Snitch when it works
+NL_LS_CHECK_SECONDS=60          # how often the night rules are checked
+NL_LS_WAIT=90                   # longest a Little Snitch command may take
+NL_LITTLESNITCH="/Applications/Little Snitch.app/Contents/Components/littlesnitch:/usr/local/bin/littlesnitch"
+NL_APP_DIRS="/Applications:/Applications/Utilities:/System/Applications:/System/Volumes/Preboot/Cryptexes/App/System/Applications"
 
 # Every path can sit under NIGHTLOCK_ROOT, so the tests run in a scratch folder.
 NL_ROOT=${NIGHTLOCK_ROOT:-}
