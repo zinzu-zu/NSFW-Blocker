@@ -4,8 +4,8 @@
 #   1. reads the requests the Night Lock app drops in /Users/Shared/Night Lock/requests
 #      (turn on, add an app, postpone, start the words window);
 #   2. during the night, takes the listed apps' internet away with Little Snitch
-#      (when it's installed and allows Terminal access), or else closes them,
-#      always with a three-minute "save your work" cat first;
+#      (when it's installed and allows Terminal access) and leaves them open,
+#      or else closes them, with a three-minute "save your work" cat first;
 #   3. shows the cat windows: 30 and 5 minutes before (only if you're using
 #      the Mac), at lock time, and when it closes an app;
 #   4. writes the status the app shows.
@@ -387,6 +387,7 @@ read_challenge_result() {
   case $r in
     ok)
       ENABLED=0; PP_NIGHT=""; PP_UNTIL=0
+      LS_LAST=0   # take Little Snitch's night rules out on this same pass
       history_note "Turned off, after typing the words."
       ui_show off ;;
     wrong)
@@ -413,7 +414,7 @@ user_active() {
 # ui_show KIND [TEXT] [LS_MODE]
 ui_show() {
   local kind=$1 text=${2-} lsmode=${3-} t=Night\ Lock msg ic main other="" left why wait=$NL_DIALOG_WAIT
-  local sleeping="sleeping now"
+  local sleeping="sleeping now" soon=""
   if [ "$LS_ON" = 1 ] && [ "$LS_FAILED" != "$NIGHT" ]; then sleeping="offline now"; fi
   case $kind in
     warn30|warn5)
@@ -429,9 +430,14 @@ Your browsers, chats and AI apps will curl up and go to sleep. That's on purpose
 
 A good moment to finish what you're doing and save your work." ;;
     warn5) ic=cat-yawn
+      if ls_wanted; then
+        soon="At $(nl_hm "$EFF_E") the apps go offline for the night. They stay open, but can't connect, so send your last messages and save anything online now."
+      else
+        soon="At $(nl_hm "$EFF_E") the apps go to sleep. Save your work now: any of them still open then gets $(( NL_CLOSE_WARNING / 60 )) more minutes, then closes."
+      fi
       msg="Five more minutes! 😺💤
 
-At $(nl_hm "$EFF_E") the apps go to sleep. Save your work now: any of them still open then gets $(( NL_CLOSE_WARNING / 60 )) more minutes, then closes.
+$soon
 
 The sun set hours ago and your body already knows it's evening. Tonight, let it lead the way back to Nature's rhythm. 🌿" ;;
     night) ic=cat-sleep; main="Goodnight 🌙"
@@ -632,20 +638,21 @@ add_once() { # LIST ITEM -> comma list with ITEM added once
   case ",$1," in *",$2,"*) printf '%s' "$1" ;; *) printf '%s' "${1:+$1,}$2" ;; esac
 }
 
-# During the lock: with Little Snitch working, only programs that were already
-# running when the rules went on are closed once (so their open connections
-# end); they can be opened again, offline. Without it, every listed app is
-# closed. Either way an app gets a few minutes' warning before it first closes.
+# During the lock: with Little Snitch working, the apps stay open and offline,
+# and nothing is closed. Without it (or when its rules fail), every listed app
+# is closed, after a few minutes' warning the first time each night.
 enforce() {
-  local names pid path name t dl found bundle lsmode=0 newterms="" newcw="" newpre=""
-  local warn_list="" closed="" n
+  local names pid path name t dl found bundle lsmode=0 newterms="" newcw=""
+  local warn_list="" closed="" n reapply=""
   CLOSING_NOW=""
   if [ "$BLOCKING" != 1 ]; then
     TERMS=""; CW=""; PRE=""
     if [ "$LS_ON" = 1 ] && [ $(( NOW - LS_LAST )) -ge "$NL_LS_CHECK_SECONDS" ]; then
       LS_LAST=$NOW
-      if ls_remove; then LS_ON=0; log "Little Snitch: the night rules are off. Good morning."
-      else log "Little Snitch: couldn't take the night rules off yet; trying again in a minute."; fi
+      if ls_remove; then LS_ON=0; log "Little Snitch: the night rules are off."
+      else
+        log "Little Snitch: couldn't take the night rules off yet ($(ls_js count "$LSDIR/check.json" 2>&1) still there); trying again in a minute."
+      fi
     fi
     return 0
   fi
@@ -657,15 +664,6 @@ enforce() {
       LS_LAST=$NOW
       if ls_apply; then
         LS_ON=1
-        # Programs already running keep their connections: they restart once.
-        while read -r pid path; do
-          [[ $pid =~ ^[0-9]+$ ]] || continue
-          while IFS= read -r name; do
-            [ -n "$name" ] || continue
-            case $path in *"/$name.app/Contents/"*) newpre="$newpre $pid"; break ;; esac
-          done <<< "$names"
-        done <<< "$(processes)"
-        PRE=${newpre# }; newpre=""
       else
         LS_FAILED=$NIGHT
         history_note "Little Snitch couldn't block the apps tonight, so they close instead."
@@ -690,11 +688,11 @@ enforce() {
     done <<< "$names"
     [ -n "$found" ] || continue
     if [ "$lsmode" = 1 ]; then
+      # Little Snitch keeps it offline: it stays open. A copy Little Snitch
+      # doesn't know yet (an app in another folder) gets its own rule.
       bundle="${path%%"/$found.app/Contents/"*}/$found.app"
-      case " $PRE " in
-        *" $pid "*) newpre="$newpre $pid" ;;     # running since before the rules: restart once
-        *) grep -Fq "$bundle/Contents/MacOS/" "$LSDIR/paths.txt" 2>/dev/null && continue ;;
-      esac
+      grep -Fq "$bundle/Contents/MacOS/" "$LSDIR/paths.txt" 2>/dev/null || reapply=1
+      continue
     fi
     t=$(tok_get "$TERMS" "$pid") || t=""
     if [ -n "$t" ]; then
@@ -718,8 +716,14 @@ enforce() {
       newcw="$newcw $pid:$dl"
     fi
   done <<< "$(processes)"
-  TERMS=${newterms# }; CW=${newcw# }
-  [ "$lsmode" = 1 ] && PRE=${newpre# }
+  TERMS=${newterms# }; CW=${newcw# }; PRE=""
+  if [ -n "$reapply" ]; then
+    LS_LAST=$NOW
+    if ! ls_apply; then
+      LS_FAILED=$NIGHT
+      history_note "Little Snitch couldn't block a new copy of an app, so the apps close instead tonight."
+    fi
+  fi
   CLOSED_APPS=$(printf '%s' "$CLOSED_APPS" | tr '|' '\n' | awk 'NF && !s[$0]++' | tr '\n' '|' | sed 's/|$//')
 
   if [ -n "$warn_list" ]; then
