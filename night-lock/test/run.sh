@@ -222,6 +222,17 @@ at "2027-01-04 21:30:20"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/answer"
 check "turning off takes the rules out right away" '[ "$(status enabled)" = 0 ] && ! model | grep -q "no internet at night" && model | grep -q "my own rule"'
 check "and never closed the app" '[ ! -s "$NIGHTLOCK_FAKE/kills" ]'
 
+# --- A postpone during the lock gives the internet back at once ---------------
+at "2027-01-11 20:00"; cli on 21:30 06:30 5 Telegram > /dev/null
+printf '  501 %s\n' "$R/Applications/Telegram.app/Contents/MacOS/Telegram" > "$NIGHTLOCK_FAKE/ps"
+at "2027-01-11 21:30"; pass
+at "2027-01-11 21:30:30"; pass
+check "rules on at lock time" 'model | grep -q "no internet at night"'
+at "2027-01-11 21:30:40"; out=$(cli postpone)
+check "postpone takes the rules out right away" 'grep -q "starts at 22:30" <<< "$out" && ! model | grep -q "no internet at night"'
+at "2027-01-11 22:30:40"; pass
+check "and they come back at the new time" 'model | grep -q "no internet at night" && [ "$(status blocking)" = 1 ]'
+
 rm -rf "$T"
 printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"
 [ "$fails" -eq 0 ]

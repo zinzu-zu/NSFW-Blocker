@@ -301,6 +301,7 @@ do_postpone() {
   until=$(( base + NL_POSTPONE_MINUTES * 60 ))
   [ "$until" -gt "$END_E" ] && until=$END_E
   PP_NIGHT=$NIGHT; PP_UNTIL=$until
+  LS_LAST=0   # during the lock: give the apps their internet back on this same pass
   # shellcheck disable=SC2086  # the list is split into its words on purpose
   PP_USED="$(printf '%s\n' $PP_USED "$WEEK/$NIGHT" | tail -n 8 | tr '\n' ' ' | sed 's/^ //; s/ $//')"
   compute
