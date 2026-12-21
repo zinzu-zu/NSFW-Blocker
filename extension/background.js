@@ -145,10 +145,10 @@ try {
 }
 
 // ---- feed pass -------------------------------------------------------------
-// Ten minutes of the Instagram and Facebook feeds, once every 14 days, started
+// Ten minutes of the Instagram and Facebook feeds, once every 7 days, started
 // from the feed panel (feed-pass.js draws it). Only this function writes the
 // start time, so a page can't start a second pass early.
-const PASS_EVERY = 14 * DAY;
+const PASS_EVERY = 7 * DAY;
 async function startFeedPass() {
   const { feedPass } = await chrome.storage.local.get('feedPass');
   const last = (feedPass && feedPass.startedAt) || 0;

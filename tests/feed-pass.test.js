@@ -81,22 +81,24 @@ const STUB = `
   await skew(6 * 60 * 1000);
   check(/4 min left/.test(await page.textContent('#rnb-pass-pill')), 'countdown counts down');
 
-  // After 10 minutes the cover comes back, and the next pass is two weeks out.
+  // After 10 minutes the cover comes back, and the next pass is a week out.
   await skew(5 * 60 * 1000);
   check(await covered('#rnb-ig-cover'), 'instagram covered again after 10 minutes');
   check(!(await covered('#rnb-pass-pill')), 'countdown gone');
   const wait = await page.textContent('#rnb-ig-cover .rnb-pass');
   check(/Your next 10 minutes of feed are on/.test(wait), 'shows when the next pass is: ' + wait.trim());
-  check(!(await page.isVisible('#rnb-ig-cover .rnb-pass button')), 'no button before two weeks');
+  check(!(await page.isVisible('#rnb-ig-cover .rnb-pass button')), 'no button before a week');
   // A page can't start a second pass early: background refuses.
   const r = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'feedPassStart' }));
   check(r && r.refused, 'background refuses an early second pass');
   await page.waitForTimeout(700);
   check(await covered('#rnb-ig-cover'), 'still covered after refused start');
 
-  // 14 days later the offer is back.
-  await skew(14 * 24 * 60 * 60 * 1000);
-  check(await page.isVisible('text=Open the feed for 10 minutes'), 'offer back after 14 days');
+  // 6 days later still no offer; 7 days after the start it is back.
+  await skew(6 * 24 * 60 * 60 * 1000);
+  check(!(await page.isVisible('#rnb-ig-cover .rnb-pass button')), 'no offer after 6 days');
+  await skew(1 * 24 * 60 * 60 * 1000);
+  check(await page.isVisible('text=Open the feed for 10 minutes'), 'offer back after 7 days');
   // Clock set back before the last start: no pass.
   await skew(-30 * 24 * 60 * 60 * 1000);
   check(!(await page.isVisible('#rnb-ig-cover .rnb-pass button')), 'clock set back: no offer');

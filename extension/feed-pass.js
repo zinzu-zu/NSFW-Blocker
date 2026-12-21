@@ -1,5 +1,5 @@
 // NSFW Blocker: the feed pass, shared by instagram.js and facebook.js.
-// Once every 14 days you can open the Instagram and Facebook feeds for 10
+// Once every 7 days you can open the Instagram and Facebook feeds for 10
 // minutes, whenever you choose. background.js keeps the rule and the start
 // time (in the add-on's own storage, which the lock keeps); this file only
 // reads it and draws the button and the countdown. One pass covers both sites.
@@ -7,7 +7,7 @@
   if (window.__rnbFeedPass || window.top !== window) return;
 
   const PASS_MS = 10 * 60 * 1000;        // keep in step with background.js
-  const EVERY_MS = 14 * 24 * 60 * 60 * 1000;
+  const EVERY_MS = 7 * 24 * 60 * 60 * 1000;
 
   let startedAt = 0;
   chrome.storage.local.get('feedPass').then(({ feedPass }) => {
@@ -53,7 +53,7 @@
       box.append(p);
     } else if (box.dataset.confirm) {
       const p = document.createElement('small');
-      p.textContent = 'This uses your 10 minutes for the next two weeks, on Instagram and Facebook.';
+      p.textContent = 'This uses your 10 minutes for the next week, on Instagram and Facebook.';
       const yes = document.createElement('button');
       yes.type = 'button';
       yes.textContent = 'Start 10 minutes now';
