@@ -34,7 +34,7 @@ Open **Night Lock** from Applications (the cat in a nightcap). It shows what the
 - **Turn on...** (when it's off): pick the apps, the times and the number of words.
 - **Postpone tonight's lock by 1 hour** (from 21:00, when you have postpones left).
 - **Add an app to the lock**: one of the groups, or any app with "Another app...".
-- **Turn the lock off (type the words)**: a window with the words opens. Type them, then click **Turn it off**. Pressing Enter keeps the lock.
+- **Turn the lock off (type the words)**: a window with the words opens. Type them, then click **Turn it off**. Pressing Enter keeps the lock. If a word is wrong, the window opens again with the same words and your typing still in the box, and it says which word to fix.
 
 ## Where things are
 
