@@ -112,12 +112,34 @@ final class PageInspector {
             String text = str(n.getText());
             String desc = str(n.getContentDescription());
             if (!s.feedPanel && MarkerText.looksLikeFeedPanel(n.getViewIdResourceName(), text, desc)) s.feedPanel = true;
-            if (MarkerText.looksLikeMarker(text)) return text;
-            if (MarkerText.looksLikeMarker(desc)) return desc;
-            if (MarkerText.ELEMENT_ID.equals(n.getViewIdResourceName())) return text.isEmpty() ? desc : text;
+            if (MarkerText.looksLikeMarker(text) || MarkerText.looksLikeMarker(desc)
+                    || MarkerText.ELEMENT_ID.equals(n.getViewIdResourceName())) {
+                return currentLabel(n);
+            }
             addChildren(queue, n);
         }
         return null;
+    }
+
+    /**
+     * The marker's label as the page has it now, not as Android remembers it.
+     *
+     * Android keeps a copy of every element Feed Guard has read and only forgets
+     * it when the app reports a change. Firefox doesn't report a changed label
+     * (only elements being added, moved or removed), so on a page where nothing
+     * else moved for a while the remembered label kept its old time, looked stale
+     * after 12 seconds, and the page was covered until something on it moved
+     * again: the cover came and went every few seconds while the add-on was on.
+     * refresh() asks Firefox again, past that copy. If the element is gone, the
+     * marker is gone.
+     */
+    private static String currentLabel(AccessibilityNodeInfo n) {
+        if (!n.refresh()) return null;
+        String text = str(n.getText());
+        String desc = str(n.getContentDescription());
+        if (MarkerText.looksLikeMarker(text)) return text;
+        if (MarkerText.looksLikeMarker(desc)) return desc;
+        return text.isEmpty() ? desc : text;
     }
 
     private static void addChildren(ArrayDeque<AccessibilityNodeInfo> queue, AccessibilityNodeInfo n) {
