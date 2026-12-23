@@ -13,7 +13,10 @@
   // "/groups/feed/" mixes posts from every group. A single video
   // ("/watch/?v=<id>"), reel ("/reel/<id>"), post or group page stays visible.
   const FEED_PATHS = /^\/(home\.php|watch|reels?|groups\/feed)?\/?$/i;
-  const isFeed = () => FEED_PATHS.test(location.pathname) &&
+  // Accounts Center (account settings) sits at "/" on its own address and has
+  // no feed.
+  const ACCOUNTS_CENTER = location.hostname === 'accountscenter.facebook.com';
+  const isFeed = () => !ACCOUNTS_CENTER && FEED_PATHS.test(location.pathname) &&
     !(/^\/watch\/?$/i.test(location.pathname) && new URLSearchParams(location.search).has('v'));
 
   function buildCover() {

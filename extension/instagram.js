@@ -19,6 +19,9 @@
   // Instagram's own search page: a search box, with the Explore grid under it
   // until you type. instagram.css hides the grid there; the results stay.
   const SEARCH_PATH = /^\/explore\/search\/?$/i;
+  // Accounts Center (account settings) sits at "/" on its own address and has
+  // no feed.
+  const ACCOUNTS_CENTER = location.hostname === 'accountscenter.instagram.com';
   const USERNAME = /^[A-Za-z0-9._]{1,30}$/;
 
   function buildCover() {
@@ -71,7 +74,7 @@
   const tick = () => {
     if (!document.documentElement) return; // too early; the next tick catches up
     const p = location.pathname;
-    const feed = (FEED_PATHS.test(p) || GRID_PATHS.test(p)) && !loginForm();
+    const feed = !ACCOUNTS_CENTER && (FEED_PATHS.test(p) || GRID_PATHS.test(p)) && !loginForm();
     const passOpen = Boolean(pass && pass.open());
     setCover(feed && !passOpen);
     document.documentElement.classList.toggle('rnb-ig-search', SEARCH_PATH.test(p) && !passOpen);
