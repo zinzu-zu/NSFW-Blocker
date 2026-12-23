@@ -54,6 +54,9 @@ const STUB = `
     r.fulfill({ contentType: 'text/html', body: page_('<main><article>post</article><a href="/p/abc/">tile</a><a href="/natgeo/">natgeo</a></main>') });
   });
 
+  // Meta's Accounts Center (account settings) lives at "/" on its own addresses.
+  await ctx.route(/^https:\/\/accountscenter\.(instagram|facebook)\.com\//, r => r.fulfill({ contentType: 'text/html', body: page_('<main>Accounts Center</main>') }));
+
   const page = await ctx.newPage();
   let fail = 0;
   const check = (ok, what) => { console.log(ok ? 'ok  ' : 'FAIL', what); if (!ok) fail++; };
@@ -124,6 +127,12 @@ const STUB = `
   await page.fill('#rnb-ig-cover input', 'ana.souza');
   await Promise.all([page.waitForURL('**/ana.souza/'), page.press('#rnb-ig-cover input', 'Enter')]);
   check(page.url().endsWith('/ana.souza/'), 'Enter opens the typed username');
+  // Accounts Center has no feed, so it's never covered, also at "/".
+  for (const url of ['https://accountscenter.instagram.com/?theme=dark&entry_point=app_settings', 'https://accountscenter.facebook.com/']) {
+    await page.goto(url);
+    await page.waitForTimeout(700);
+    check(!(await covered('#rnb-ig-cover, #rnb-fb-cover')) && await page.isVisible('text=Accounts Center'), 'not covered: ' + url);
+  }
   if (process.argv[2]) {
     await page.goto('https://www.instagram.com/');
     await page.screenshot({ path: process.argv[2] });
