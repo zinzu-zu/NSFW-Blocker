@@ -188,9 +188,11 @@ clear_fakes; printf 'Keep the lock 🐱\t\n' > "$NIGHTLOCK_FAKE/answer"
 out=$(cli unlock); pass
 check "words window opens" 'grep -q "12 words" <<< "$out" && dialogs | grep -q "type these 12 words"'
 check "keeping the lock keeps it" '[ "$(status enabled)" = 1 ]'
-clear_fakes; printf 'Turn it off\tapple banana\n' > "$NIGHTLOCK_FAKE/answer"
+clear_fakes; printf 'Turn it off\tZzz  banana\nKeep the lock 🐱\t\n' > "$NIGHTLOCK_FAKE/answer"
 cli unlock > /dev/null; pass
-check "wrong words keep it on" '[ "$(status enabled)" = 1 ] && dialogs | grep -q "didn.t match"'
+check "wrong words keep it on" '[ "$(status enabled)" = 1 ]'
+check "wrong words ask again, with the typing kept" '[ "$(grep -c "type these 12 words" "$NIGHTLOCK_FAKE/dialogs")" = 2 ] && grep -q "prefill=Zzz  banana|" "$NIGHTLOCK_FAKE/dialogs"'
+check "and say which word is wrong" 'dialogs | grep -q "Word 1 should be .*you typed \"zzz\""'
 clear_fakes; echo @correct > "$NIGHTLOCK_FAKE/answer"
 cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/answer"; pass
 check "typing the words turns it off" '[ "$(status enabled)" = 0 ] && dialogs | grep -q "Night Lock is off"'

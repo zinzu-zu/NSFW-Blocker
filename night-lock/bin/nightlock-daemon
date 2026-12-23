@@ -104,11 +104,18 @@ dialog() {
   user=$(console_user)
   case $user in ''|root|loginwindow|_mbsetupuser) echo none; return ;; esac
   if [ -n "$FAKE" ]; then
-    printf '%s\n' "DIALOG|$1|$4|$5|${7-}|$2" >> "$FAKE/dialogs"
-    case $(cat "$FAKE/answer" 2>/dev/null) in
+    printf '%s\n' "DIALOG|$1|$4|$5|${7-}|prefill=${8-}|$2" >> "$FAKE/dialogs"
+    # The answer file may hold several answers, one per line: each window takes
+    # the first, and the last one stays for every later window.
+    local a
+    a=$(head -n 1 "$FAKE/answer" 2>/dev/null)
+    if [ "$( { wc -l < "$FAKE/answer"; } 2>/dev/null || echo 0)" -gt 1 ]; then
+      sed -i.bak 1d "$FAKE/answer" && rm -f "$FAKE/answer.bak"
+    fi
+    case $a in
       '') printf '%s\t\n' "$4" ;;
       @correct) printf 'Turn it off\t%s\n' "$(printf '%s' "$2" | tail -n 1 | sed "s/$NL_ZWSP//g")" ;;
-      *) cat "$FAKE/answer" ;;
+      *) printf '%s\n' "$a" ;;
     esac
     return
   fi
@@ -361,23 +368,55 @@ start_challenge() {
   shown=$(printf '%s' "$words" | sed "s/\([a-z]\)/\1$NL_ZWSP/g")
   rm -f "$CH_RESULT"
   (
-    msg="Turning off the night lock? 🙀
+    intro="Turning off the night lock? 🙀
 
 You set it to bring your body back to Nature's rhythm: light and work in the day, darkness and rest at night. The cats would really like you to keep it. 🐾
 
-If you still want it off, type these $WORDS words, with a space between each:
+If you still want it off, type these $WORDS words, with a space between each:"
+    msg="$intro
 
 $shown"
-    out=$(dialog "Night Lock" "$msg" "$(icon cat-please)" "Keep the lock 🐱" "Turn it off" "$NL_DIALOG_WAIT" answer)
-    button=${out%%$'\t'*}; typed=${out#*$'\t'}
-    typed=$(printf '%s' "$typed" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
-    if [ "$button" = "Turn it off" ] && [ "$typed" = "$words" ]; then r=ok
-    elif [ "$button" = "Turn it off" ]; then r=wrong
-    else r=kept; fi
+    raw=""
+    while :; do
+      out=$(dialog "Night Lock" "$msg" "$(icon cat-please)" "Keep the lock 🐱" "Turn it off" "$NL_DIALOG_WAIT" answer "$raw")
+      button=${out%%$'\t'*}; raw=${out#*$'\t'}
+      [ "$button" = "Turn it off" ] || { r=kept; break; }
+      typed=$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+      [ "$typed" = "$words" ] && { r=ok; break; }
+      # Not yet: show the same words again, keep what was typed, and say where it went wrong.
+      log "Words window: the words didn't match, asked again."
+      msg="$(words_hint "$words" "$typed")
+
+$intro
+
+$shown"
+    done
     printf '%s\n' "$r" | nl_write "$CH_RESULT" 600
   ) &
   echo $! > "$CH_PID"
   [ -n "$FAKE" ] && wait
+}
+
+# Says, in plain words, the first place where TYPED differs from WORDS.
+words_hint() {
+  local want got i=0 w g n
+  read -r -a want <<< "$1"
+  read -r -a got <<< "$2"
+  n=${#want[@]}
+  while [ "$i" -lt "$n" ]; do
+    w=${want[$i]}; g=${got[$i]-}
+    if [ -z "$g" ]; then
+      printf 'Almost! 🐱 Your typing is still in the box. It stops after word %s, so %s more to go.' "$i" "$((n - i))"
+      return
+    fi
+    if [ "$g" != "$w" ]; then
+      printf 'Not quite yet. 🐱 Your typing is still in the box, so just fix it. Word %s should be "%s", and you typed "%s".' \
+        "$((i + 1))" "$(printf '%s' "$w" | sed "s/\([a-z]\)/\1$NL_ZWSP/g")" "$g"
+      return
+    fi
+    i=$((i + 1))
+  done
+  printf 'Not quite yet. 🐱 Your typing is still in the box. All %s words are right, but there is more after them: take the extra words out.' "$n"
 }
 
 read_challenge_result() {
@@ -391,9 +430,6 @@ read_challenge_result() {
       LS_LAST=0   # take Little Snitch's night rules out on this same pass
       history_note "Turned off, after typing the words."
       ui_show off ;;
-    wrong)
-      log "Words window: the words didn't match."
-      ui_show note "The words didn't match, so the lock stays on. 🐱 You can try again from Night Lock." ;;
     *) log "Words window: kept the lock." ;;
   esac
 }
