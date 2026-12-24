@@ -10,6 +10,10 @@ NL_DEFAULT_WORDS=30             # words to type to turn the lock off
 NL_DEFAULT_APPS="All browsers|Telegram|WhatsApp|Signal|Claude|ChatGPT"
 NL_MIN_WORDS=5
 NL_MAX_WORDS=300
+NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them) or wait (hours)
+NL_DEFAULT_HOURS=24             # hours to wait, when turning off works by waiting
+NL_MIN_HOURS=1
+NL_MAX_HOURS=168                # a week
 NL_POSTPONES_PER_WEEK=2         # weeks start on Monday
 NL_POSTPONE_MINUTES=60
 NL_WARN_FIRST=30                # minutes before the lock: first cat
@@ -73,6 +77,11 @@ nl_valid_night() { nl_valid_time "$1" && nl_valid_time "$2" && [ "$(nl_rel "$1")
 
 nl_valid_app() { [[ $1 =~ $NL_RE_APP ]] && [[ $1 != *..* ]] && [[ $1 != .* ]]; }
 
+nl_valid_hours() { [[ $1 =~ $NL_RE_NUMBER ]] && [ "$((10#$1))" -ge "$NL_MIN_HOURS" ] && [ "$((10#$1))" -le "$NL_MAX_HOURS" ]; }
+
+# nl_hours 1 -> "1 hour", nl_hours 24 -> "24 hours"
+nl_hours() { [ "$1" = 1 ] && echo "1 hour" || echo "$1 hours"; }
+
 nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # key=value files: read one key (never sourced, so a file can't run code).
@@ -88,6 +97,9 @@ nl_get() { # FILE KEY [DEFAULT]
 
 # nl_hm EPOCH -> "21:30"
 nl_hm() { nl_fmt "$1" '%H:%M'; }
+
+# nl_day_hm EPOCH -> "Friday 25 December at 21:30"
+nl_day_hm() { nl_fmt "$1" '%A %d %B at %H:%M' | sed 's/ 0/ /'; }
 
 # Members of a group from apps.txt, one per line; an app outside every group
 # is itself.

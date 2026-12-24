@@ -5,7 +5,7 @@
 #   - the background part, which closes the apps you picked every night
 #     (runs as root, so it can't be switched off without an administrator)
 #   - the Night Lock app in /Applications, to turn the lock on, postpone it,
-#     add apps, or turn it off by typing random words
+#     add apps, or turn it off by typing random words or waiting
 # It needs an administrator once. Running it again updates Night Lock and keeps
 # your settings; the previous version goes to previous-builds.
 
@@ -82,7 +82,7 @@ say "Your history: ~/Claude Projects/App Data/Night Lock/history.txt"
 say "To uninstall: turn the lock off first, then double-click \"Uninstall Night Lock.command\"."
 say ""
 if [ "$("$CLI" get enabled)" != 1 ]; then
-  say "Next: open Night Lock and choose \"Turn on...\" to pick your apps, times and number of words."
+  say "Next: open Night Lock and choose \"Turn on...\" to pick your apps, times and how turning it off works."
   read -r -p "Open Night Lock now? [y/n] " ans
   case $ans in y|Y|yes|Yes|s|S|sim|Sim) open "/Applications/Night Lock.app" ;; esac
 fi
