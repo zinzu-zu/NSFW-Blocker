@@ -17,7 +17,14 @@ on run
 		set choices to {}
 		if runCli("get can_postpone") is "yes" then set end of choices to "Postpone tonight's lock by 1 hour"
 		set end of choices to "Add an app to the lock"
-		set end of choices to "Turn the lock off (type the words)"
+		set waits to (runCli("get method") is "wait")
+		if runCli("get turning_off") is "yes" then
+			set end of choices to "Keep the lock (stop turning it off)"
+		else if waits then
+			set end of choices to "Turn the lock off (wait " & hoursText(runCli("get hours")) & ")"
+		else
+			set end of choices to "Turn the lock off (type the words)"
+		end if
 		activate
 		set picked to choose from list choices with title "Night Lock" with prompt summary OK button name "Go" cancel button name "Close"
 		if picked is false then return
@@ -26,6 +33,10 @@ on run
 			catWindow(tryCli("postpone"), {"OK"})
 		else if picked starts with "Add" then
 			addApps()
+		else if picked starts with "Keep" then
+			catWindow(tryCli("keep"), {"OK"})
+		else if waits then
+			catWindow(tryCli("unlock"), {"OK"})
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -143,6 +154,37 @@ on askWords(defaultWords)
 	end repeat
 end askWords
 
+on hoursText(h)
+	if h is "1" then return "1 hour"
+	return h & " hours"
+end hoursText
+
+on askHours(defaultHours)
+	repeat
+		activate
+		set h to text returned of (display dialog "How many hours should you have to wait before the lock turns off?" & return & return & "Until the wait is over, the lock keeps working, and you can still change your mind. Between 1 and 168 (a week)." with title "Night Lock" default answer defaultHours buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		try
+			runCli("check-hours " & quoted form of h)
+			return h
+		on error
+			catWindow("Please type a whole number between 1 and 168.", {"OK"})
+		end try
+	end repeat
+end askHours
+
+-- How turning the lock off will work. Returns what the helper's "on" takes:
+-- "30" for words to type, "24h" for hours to wait.
+on askTurningOff()
+	set typeIt to "Type words"
+	set waitIt to "Wait some hours"
+	set usual to typeIt
+	if runCli("get method") is "wait" then set usual to waitIt
+	activate
+	set b to button returned of (display dialog "What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." with title "Night Lock" buttons {"Cancel", waitIt, typeIt} default button usual cancel button "Cancel")
+	if b is waitIt then return askHours(runCli("get hours")) & "h"
+	return askWords(runCli("get words"))
+end askTurningOff
+
 on turnOn()
 	set defaults to paragraphs of runCli("get apps")
 	set choices to paragraphs of runCli("groups")
@@ -157,9 +199,14 @@ on turnOn()
 	if names is {} then return
 	set startTime to askTime("When should the lock start each night? Use 24-hour time, like 21:30.", runCli("get start"))
 	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
-	set w to askWords(runCli("get words"))
-	set msg to "Ready?" & return & return & "Every night from " & startTime & " to " & endTime & ", these apps sleep: " & joinList(names) & "." & return & return & "You can postpone the lock by an hour twice a week. To turn it off, you'll have to type " & w & " random words."
+	set offRule to askTurningOff()
+	if offRule ends with "h" then
+		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
+	else
+		set price to "type " & offRule & " random words"
+	end if
+	set msg to "Ready?" & return & return & "Every night from " & startTime & " to " & endTime & ", these apps sleep: " & joinList(names) & "." & return & return & "You can postpone the lock by an hour twice a week. To turn it off, you'll have to " & price & "."
 	if catWindow(msg, {"Cancel", "Turn it on"}) is "Turn it on" then
-		catWindow(tryCli("on " & quoted form of startTime & " " & quoted form of endTime & " " & quoted form of w & quotedList(names)), {"OK"})
+		catWindow(tryCli("on " & quoted form of startTime & " " & quoted form of endTime & " " & quoted form of offRule & quotedList(names)), {"OK"})
 	end if
 end turnOn

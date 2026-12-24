@@ -7,10 +7,13 @@
 #   nightlock groups                 the app groups you can pick
 #   nightlock check-time TIME        prints the time as HH:MM, or fails
 #   nightlock check-words N          fails unless N is an allowed number of words
-#   nightlock on START END WORDS APP...   turn the lock on with these settings
+#   nightlock check-hours N          fails unless N is an allowed number of hours to wait
+#   nightlock on START END OFF APP...   turn the lock on with these settings; OFF is what
+#                                    turning it off takes: 30 (words to type) or 24h (hours to wait)
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
-#   nightlock unlock                 open the words window to turn the lock off
+#   nightlock unlock                 turn the lock off: opens the words window, or starts the wait
+#   nightlock keep                   cancel the wait, so the lock stays on
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=bin/nightlock-lib.sh
@@ -56,18 +59,25 @@ case $cmd in
       start) say "${v:-$NL_DEFAULT_START}" ;;
       end) say "${v:-$NL_DEFAULT_END}" ;;
       words) say "${v:-$NL_DEFAULT_WORDS}" ;;
+      method) say "${v:-$NL_DEFAULT_METHOD}" ;;
+      hours) say "${v:-$NL_DEFAULT_HOURS}" ;;
       *) say "$v" ;;
     esac ;;
   groups) nl_groups ;;
   check-time) nl_norm_time "${1-}" ;;
   check-words)
     [[ ${1-} =~ $NL_RE_NUMBER ]] && [ "$1" -ge "$NL_MIN_WORDS" ] && [ "$1" -le "$NL_MAX_WORDS" ] ;;
+  check-hours) nl_valid_hours "${1-}" ;;
   on)
-    [ $# -ge 4 ] || { say "usage: nightlock on START END WORDS APP..."; exit 2; }
+    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours)"; exit 2; }
     s=$(nl_norm_time "$1") || s=$1
     e=$(nl_norm_time "$2") || e=$2
-    w=$3; shift 3
-    lines=(on "start=$s" "end=$e" "words=$w")
+    case $3 in
+      *h) off=(method=wait "hours=${3%h}") ;;
+      *) off=(method=words "words=$3") ;;
+    esac
+    shift 3
+    lines=(on "start=$s" "end=$e" "${off[@]}")
     for a in "$@"; do lines+=("app=$a"); done
     request "${lines[@]}" ;;
   add)
@@ -77,5 +87,6 @@ case $cmd in
     request "${lines[@]}" ;;
   postpone) request postpone ;;
   unlock) request unlock ;;
+  keep) request keep ;;
   *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
 esac

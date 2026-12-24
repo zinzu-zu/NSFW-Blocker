@@ -235,6 +235,43 @@ check "postpone takes the rules out right away" 'grep -q "starts at 22:30" <<< "
 at "2027-01-11 22:30:40"; pass
 check "and they come back at the new time" 'model | grep -q "no internet at night" && [ "$(status blocking)" = 1 ]'
 
+# --- Turning off by waiting instead of typing ----------------------------------
+at "2027-01-12 07:00"; echo @correct > "$NIGHTLOCK_FAKE/answer"; cli unlock > /dev/null
+rm -f "$NIGHTLOCK_FAKE/answer"; pass; : > "$NIGHTLOCK_FAKE/ps"
+at "2027-01-18 20:00"
+for h in 0h 169h xh h; do
+  out=$(cli on 21:30 06:30 "$h" Telegram)
+  check "a wait of $h is refused" 'grep -q "between 1 and 168" <<< "$out" && [ "$(status enabled)" = 0 ]'
+done
+out=$(cli on 21:30 06:30 24h Telegram)
+check "turns on with a wait" 'grep -q "take waiting 24 hours" <<< "$out" && [ "$(status enabled)" = 1 ] && [ "$(status method)" = wait ]'
+check "the status says so" 'grep -q "Turning it off takes waiting 24 hours" "$PUB/summary.txt"'
+out=$(cli keep)
+check "nothing to cancel yet" 'grep -q "nothing changed" <<< "$out"'
+clear_fakes; at "2027-01-18 22:00"; out=$(cli unlock)
+check "asking starts the wait, without words" 'grep -q "turns off on Tuesday 19 January at 22:00" <<< "$out" && ! dialogs | grep -q "type these"'
+check "the lock keeps working meanwhile" '[ "$(status enabled)" = 1 ] && [ "$(status blocking)" = 1 ] && model | grep -q "no internet at night"'
+check "the status shows when it ends" '[ "$(status turning_off)" = yes ] && grep -q "Tuesday 19 January at 22:00" "$PUB/summary.txt"'
+at "2027-01-19 10:00"; out=$(cli unlock)
+check "asking again doesn't move the end" 'grep -q "Tuesday 19 January at 22:00" <<< "$out"'
+out=$(cli keep)
+check "the wait can be cancelled" 'grep -q "stays on" <<< "$out" && [ "$(status turning_off)" = no ]'
+at "2027-01-19 22:00"; pass
+check "a cancelled wait never ends" '[ "$(status enabled)" = 1 ] && [ "$(status blocking)" = 1 ]'
+at "2027-01-19 22:30"; cli unlock > /dev/null
+at "2027-01-20 22:29:59"; pass
+check "still on a second before the end" '[ "$(status enabled)" = 1 ] && model | grep -q "no internet at night"'
+clear_fakes; at "2027-01-20 22:30"; pass
+check "off when the wait ends, with the internet back" '[ "$(status enabled)" = 0 ] && ! model | grep -q "no internet at night"'
+check "a cat says why" 'grep -q "24 hours you waited are over" "$NIGHTLOCK_FAKE/dialogs"'
+check "history records the wait" 'grep -q "Turned off, after waiting 24 hours" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+cli on 21:30 06:30 24h Telegram > /dev/null; pass
+check "turning on again starts with no wait running" '[ "$(status enabled)" = 1 ] && [ "$(status turning_off)" = no ]'
+
+# --- Settings from before the wait existed ---------------------------------------
+sed -i.bak '/^method=/d; /^hours=/d' "$PRIV/config"; sed -i.bak '/^unlock_at=/d' "$PRIV/state"; pass
+check "older settings keep working, with words" '[ "$(status enabled)" = 1 ] && [ "$(status method)" = words ]'
+
 rm -rf "$T"
 printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"
 [ "$fails" -eq 0 ]

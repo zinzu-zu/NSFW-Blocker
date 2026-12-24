@@ -24,7 +24,7 @@ bye() { say ""; read -n 1 -s -r -p "Press any key to close"; echo; exit "$1"; }
 [ -f "$HERE/uninstall-root.sh" ] || { say "uninstall-root.sh is missing: copy the whole Night Lock folder again."; bye 1; }
 if [ "$(nl=$(cat "/Users/Shared/Night Lock/status" 2>/dev/null); printf '%s\n' "$nl" | grep -c '^enabled=1$')" != 0 ]; then
   say "🐱 The night lock is on, so it can't be uninstalled."
-  say "Open Night Lock, choose \"Turn the lock off\", type the words, then run this again."
+  say "Open Night Lock, choose \"Turn the lock off\", and run this again once it is off."
   bye 1
 fi
 OUT="$HERE/to_delete/night-lock-$(date +%Y-%m-%d-%H%M)"

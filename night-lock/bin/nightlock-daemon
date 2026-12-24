@@ -2,7 +2,7 @@
 # Night Lock's background job. launchd runs it as root, all the time
 # (/Library/LaunchDaemons/com.zinzu.nightlock.plist). Every few seconds it:
 #   1. reads the requests the Night Lock app drops in /Users/Shared/Night Lock/requests
-#      (turn on, add an app, postpone, start the words window);
+#      (turn on, add an app, postpone, turn off by typing words or by waiting);
 #   2. during the night, takes the listed apps' internet away with Little Snitch
 #      (when it's installed and allows Terminal access) and leaves them open,
 #      or else closes them, with a three-minute "save your work" cat first;
@@ -160,9 +160,15 @@ load() {
   END=$(nl_get "$CONFIG" end "$NL_DEFAULT_END")
   WORDS=$(nl_get "$CONFIG" words "$NL_DEFAULT_WORDS")
   APPS=$(nl_get "$CONFIG" apps "$NL_DEFAULT_APPS")
+  METHOD=$(nl_get "$CONFIG" method "$NL_DEFAULT_METHOD")
+  HOURS=$(nl_get "$CONFIG" hours "$NL_DEFAULT_HOURS")
+  [ "$METHOD" = wait ] || METHOD=words
+  nl_valid_hours "$HOURS" || HOURS=$NL_DEFAULT_HOURS
   nl_valid_night "$START" "$END" || { START=$NL_DEFAULT_START; END=$NL_DEFAULT_END; }
   [[ $WORDS =~ $NL_RE_NUMBER ]] || WORDS=$NL_DEFAULT_WORDS
   ENABLED=$(nl_get "$STATE" enabled 0)
+  UNLOCK_AT=$(nl_get "$STATE" unlock_at 0)   # when the wait to turn off ends; 0 = not waiting
+  [[ $UNLOCK_AT =~ ^[0-9]+$ ]] || UNLOCK_AT=0
   PP_NIGHT=$(nl_get "$STATE" postpone_night)
   PP_UNTIL=$(nl_get "$STATE" postpone_until 0)
   PP_USED=$(nl_get "$STATE" postpones)
@@ -184,7 +190,8 @@ load() {
 }
 
 save_config() {
-  printf 'start=%s\nend=%s\nwords=%s\napps=%s\n' "$START" "$END" "$WORDS" "$APPS" \
+  printf 'start=%s\nend=%s\nmethod=%s\nwords=%s\nhours=%s\napps=%s\n' \
+    "$START" "$END" "$METHOD" "$WORDS" "$HOURS" "$APPS" \
     | nl_write "$CONFIG" 600
 }
 
@@ -193,8 +200,8 @@ LAST_STATE=""
 save_state() {
   local now_state
   now_state=$(
-    printf 'enabled=%s\npostpone_night=%s\npostpone_until=%s\npostpones=%s\n' \
-      "$ENABLED" "$PP_NIGHT" "$PP_UNTIL" "$PP_USED"
+    printf 'enabled=%s\nunlock_at=%s\npostpone_night=%s\npostpone_until=%s\npostpones=%s\n' \
+      "$ENABLED" "$UNLOCK_AT" "$PP_NIGHT" "$PP_UNTIL" "$PP_USED"
     printf 'warn_target=%s\nwarn_level=%s\nnight_target=%s\nlast_note=%s\nterms=%s\n' \
       "$WARN_TARGET" "$WARN_LEVEL" "$NIGHT_TARGET" "$LAST_NOTE" "$TERMS"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
@@ -256,8 +263,15 @@ apps_pretty() { printf '%s' "$APPS" | sed 's/|/, /g'; }
 
 has_app() { case "|$APPS|" in *"|$1|"*) return 0 ;; esac; return 1; }
 
+# What turning the lock off takes, for the end of a sentence.
+unlock_price() {
+  if [ "$METHOD" = wait ]; then echo "waiting $(nl_hours "$HOURS")"
+  else echo "typing $WORDS random words"; fi
+}
+
 do_on() { # FILE
-  local s e w line a newapps="" bad=""
+  local s e m w h line a newapps="" bad=""
+  m=$(nl_get "$1" method "$METHOD"); h=$(nl_get "$1" hours "$HOURS")
   s=$(nl_get "$1" start "$START"); e=$(nl_get "$1" end "$END"); w=$(nl_get "$1" words "$WORDS")
   while IFS= read -r line || [ -n "$line" ]; do
     case $line in app=*)
@@ -276,12 +290,16 @@ do_on() { # FILE
   if ! [[ $w =~ $NL_RE_NUMBER ]] || [ "$w" -lt "$NL_MIN_WORDS" ] || [ "$w" -gt "$NL_MAX_WORDS" ]; then
     R="The number of words must be between $NL_MIN_WORDS and $NL_MAX_WORDS."; return
   fi
+  case $m in words|wait) ;; *) R="Turning off works by typing words or by waiting; pick one of those."; return ;; esac
+  if ! nl_valid_hours "$h"; then
+    R="The hours to wait must be between $NL_MIN_HOURS and $NL_MAX_HOURS."; return
+  fi
   if [ -n "$bad" ] || [ -z "$newapps" ]; then R="Pick at least one app, with a plain name."; return; fi
-  START=$s; END=$e; WORDS=$w; APPS=$newapps; ENABLED=1
+  START=$s; END=$e; METHOD=$m; WORDS=$w; HOURS=$((10#$h)); APPS=$newapps; ENABLED=1; UNLOCK_AT=0
   WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
   save_config
-  history_note "Turned on: $(apps_pretty) sleep from $START to $END; $WORDS words to turn off."
-  R="Night Lock is on! 🐱🌙 Every night from $START to $END, these apps sleep: $(apps_pretty). Turning it off will take typing $WORDS random words."
+  history_note "Turned on: $(apps_pretty) sleep from $START to $END; turning off takes $(unlock_price)."
+  R="Night Lock is on! 🐱🌙 Every night from $START to $END, these apps sleep: $(apps_pretty). Turning it off will take $(unlock_price)."
 }
 
 do_add() { # FILE
@@ -321,9 +339,39 @@ challenge_running() { [ -f "$CH_PID" ] && kill -0 "$(cat "$CH_PID")" 2>/dev/null
 
 do_unlock() {
   if [ "$ENABLED" != 1 ]; then R="Night Lock is already off."; return; fi
+  if [ "$METHOD" = wait ]; then start_wait; return; fi
   if challenge_running; then R="The words window is already open."; return; fi
   start_challenge
   R="A window with $WORDS words is opening. Type them to turn the lock off."
+}
+
+# Turning off by waiting: the lock keeps working until UNLOCK_AT. Asking again
+# doesn't start the wait over.
+start_wait() {
+  if [ "$UNLOCK_AT" = 0 ]; then
+    UNLOCK_AT=$(( NOW + HOURS * 3600 ))
+    history_note "Asked to turn off: the wait of $(nl_hours "$HOURS") ends $(nl_day_hm "$UNLOCK_AT")."
+  fi
+  R="Night Lock turns off on $(nl_day_hm "$UNLOCK_AT"). ⏳🐱 Until then it keeps working every night. Changed your mind? Open Night Lock and choose \"Keep the lock\"."
+}
+
+do_keep() {
+  if [ "$ENABLED" != 1 ] || [ "$UNLOCK_AT" = 0 ]; then R="Night Lock wasn't waiting to turn off, so nothing changed."; return; fi
+  UNLOCK_AT=0
+  history_note "Kept the lock: the wait to turn off was cancelled."
+  R="The lock stays on. 🐱💛 If you ask to turn it off again, the wait of $(nl_hours "$HOURS") starts from the beginning."
+}
+
+finish_wait() {
+  if [ "$ENABLED" != 1 ] || [ "$UNLOCK_AT" = 0 ] || [ "$NOW" -lt "$UNLOCK_AT" ]; then return 0; fi
+  turn_off "Turned off, after waiting $(nl_hours "$HOURS")." "The $(nl_hours "$HOURS") you waited are over"
+}
+
+turn_off() { # HISTORY_LINE REASON
+  ENABLED=0; UNLOCK_AT=0; PP_NIGHT=""; PP_UNTIL=0
+  LS_LAST=0   # take Little Snitch's night rules out on this same pass
+  history_note "$1"
+  ui_show off "$2"
 }
 
 # Each do_* leaves its answer for the app in R.
@@ -346,6 +394,7 @@ read_requests() {
       add-app) do_add "$f" ;;
       postpone) do_postpone ;;
       unlock) do_unlock ;;
+      keep) do_keep ;;
       *) R="Night Lock didn't understand that request." ;;
     esac
     log "Request $cmd: $R"
@@ -425,11 +474,7 @@ read_challenge_result() {
   local r
   r=$(cat "$CH_RESULT"); mv -f "$CH_RESULT" "$DONE/$(nl_now)-unlock-result"
   case $r in
-    ok)
-      ENABLED=0; PP_NIGHT=""; PP_UNTIL=0
-      LS_LAST=0   # take Little Snitch's night rules out on this same pass
-      history_note "Turned off, after typing the words."
-      ui_show off ;;
+    ok) turn_off "Turned off, after typing the words." "The words matched" ;;
     *) log "Words window: kept the lock." ;;
   esac
 }
@@ -492,7 +537,7 @@ It wakes up again in the morning." ;;
     off) ic=cat-sun; main="Okay 🐱"
       msg="Night Lock is off. ☀️
 
-The words matched, so the apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
+$text, so the apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
     closing) ic=cat-yawn; main="Saving now 💾"; wait=$(( NL_CLOSE_WARNING + 10 ))
       if [ "$lsmode" = 1 ]; then
         msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
@@ -785,6 +830,8 @@ write_status() {
   facts=$(
     printf 'enabled=%s\nblocking=%s\nstart=%s\nend=%s\nwords=%s\napps=%s\n' \
       "$ENABLED" "$BLOCKING" "$START" "$END" "$WORDS" "$APPS"
+    printf 'method=%s\nhours=%s\nturning_off=%s\n' \
+      "$METHOD" "$HOURS" "$([ "$UNLOCK_AT" = 0 ] && echo no || echo yes)"
     printf 'tonight_start=%s\npostpones_left=%s\ncan_postpone=%s\n' \
       "$(nl_hm "$EFF_E")" "$left" "$([ -z "$why" ] && echo yes || echo no)"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
@@ -812,7 +859,9 @@ At night the apps close, after $(( NL_CLOSE_WARNING / 60 )) minutes to save your
 
 Sleeping apps: $(apps_pretty).
 Postpones left this week: $left of $NL_POSTPONES_PER_WEEK.
-Turning it off takes typing $WORDS random words."
+Turning it off takes $(unlock_price)."
+    [ "$UNLOCK_AT" != 0 ] && summary="$summary
+⏳ You asked to turn it off: that happens on $(nl_day_hm "$UNLOCK_AT")."
   fi
   [ "$facts$summary" = "$LAST_STATUS" ] && [ -f "$NL_PUB/status" ] && return 0
   printf '%s\n' "$facts" | nl_write "$NL_PUB/status" 644
@@ -832,6 +881,7 @@ one_pass() {
   compute
   read_requests
   read_challenge_result
+  finish_wait
   compute
   enforce
   warnings

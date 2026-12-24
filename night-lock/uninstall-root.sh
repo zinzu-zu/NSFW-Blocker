@@ -6,7 +6,7 @@ set -eu
 OUT=$1 OWNER=$2
 DEST="/Library/Application Support/Night Lock"
 if grep -qx 'enabled=1' "$DEST/private/state" 2>/dev/null; then
-  echo "The lock is on. Open Night Lock and turn it off by typing the words first."
+  echo "The lock is on. Open Night Lock and turn it off there first."
   exit 3
 fi
 launchctl bootout system/com.zinzu.nightlock 2>/dev/null || true

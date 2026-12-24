@@ -9,7 +9,9 @@ Night Lock puts the apps you pick to sleep every night on your Mac, from 21:30 u
 - **Two cat warnings before that.** At 21:00 and 21:25 a cat window says the lock is coming. They only show while you're using the Mac (keyboard or mouse touched in the last 2 minutes). If you come back to the Mac at 21:10, the 21:00 cat shows then.
 - **Lights out.** At lock time a sleeping cat says goodnight.
 - **Postpone by 1 hour, twice a week.** From 21:00 on, the warning window and the app have a "Postpone 1 hour" button. It works once a night and twice a week (weeks start on Monday). During the lock, a postpone gives you one hour from that moment.
-- **Hard to turn off.** Turning the lock off means typing random words that Night Lock shows you, like Cold Turkey. You pick how many words (5 to 300) before you turn the lock on. The words can't be copied and pasted: they carry invisible characters, so only typing them works. While the lock is on, its times and words can't be changed, and apps can be added but not removed.
+- **Hard to turn off.** Turning the lock off means typing random words that Night Lock shows you, like Cold Turkey. You pick how many words (5 to 300) before you turn the lock on. The words can't be copied and pasted: they carry invisible characters, so only typing them works.
+- **Or turn it off by waiting.** Instead of words, you can choose a wait (1 to 168 hours, 24 suggested) when you turn the lock on. Asking to turn it off then starts the wait, and the lock keeps working every night until the wait is over. You can change your mind any time with **Keep the lock**; asking again later starts the wait from the beginning.
+- **Fixed while it is on.** While the lock is on, its times and the way to turn it off can't be changed, and apps can be added but not removed.
 - **The morning end time** is 06:30 unless you pick another one when you turn the lock on.
 
 ## How the internet is cut
@@ -23,7 +25,7 @@ For this, Little Snitch needs **Allow access via Terminal** turned on (Little Sn
 1. Put this folder in `~/Claude Projects/Scripts/Night Lock`.
 2. Double-click **Install Night Lock.command**. If macOS won't open it the first time, right-click it and choose **Open**.
 3. Type your Mac password when it asks. (If your account isn't an administrator, a window asks for an administrator's name and password.) It then says whether Little Snitch works with Night Lock.
-4. Say **y** to open Night Lock, choose **Turn on...**, and pick your apps, the start and end times, and how many words.
+4. Say **y** to open Night Lock, choose **Turn on...**, and pick your apps, the start and end times, and what turning it off takes: typing words or waiting.
 
 Running the installer again updates Night Lock and keeps your settings. The previous version moves to `~/Claude Projects/Scripts/previous-builds/night-lock-<date>`.
 
@@ -31,10 +33,12 @@ Running the installer again updates Night Lock and keeps your settings. The prev
 
 Open **Night Lock** from Applications (the cat in a nightcap). It shows what the lock is doing and lets you:
 
-- **Turn on...** (when it's off): pick the apps, the times and the number of words.
+- **Turn on...** (when it's off): pick the apps, the times, and what turning it off takes: typing words or waiting some hours.
 - **Postpone tonight's lock by 1 hour** (from 21:00, when you have postpones left).
 - **Add an app to the lock**: one of the groups, or any app with "Another app...".
 - **Turn the lock off (type the words)**: a window with the words opens. Type them, then click **Turn it off**. Pressing Enter keeps the lock. If a word is wrong, the window opens again with the same words and your typing still in the box, and it says which word to fix.
+- **Turn the lock off (wait 24 hours)**, if you chose waiting: starts the wait and says when it ends. A cat tells you when the lock is off.
+- **Keep the lock (stop turning it off)**, during the wait: cancels it.
 
 ## Where things are
 
@@ -47,12 +51,12 @@ Open **Night Lock** from Applications (the cat in a nightcap). It shows what the
 
 ## Uninstall
 
-Turn the lock off first (by typing the words), then double-click **Uninstall Night Lock.command**. Nothing is deleted: the files move into a `to_delete` folder next to it, for you to empty. While the lock is on, the uninstaller refuses.
+Turn the lock off first (by typing the words or waiting), then double-click **Uninstall Night Lock.command**. Nothing is deleted: the files move into a `to_delete` folder next to it, for you to empty. While the lock is on, the uninstaller refuses.
 
 ## Limits, honestly
 
 - An administrator can always remove the lock from Terminal. If someone else holds the admin password (like the Reddit lock's setup), the lock is as strong as that password.
-- Changing the Mac's clock or time zone needs an administrator too, but it would move the lock.
+- Changing the Mac's clock or time zone needs an administrator too, but it would move the lock and shorten a wait.
 - Only the listed apps lose their internet. A web page inside another app (for example a link opened in a mail app's preview) doesn't.
 - Little Snitch's own on/off switch for its network filter can't be seen by Night Lock. If you switch the filter off, the rules are still there but do nothing until you switch it on again.
 - A browser that isn't in `share/apps.txt` isn't covered by "All browsers"; add it with "Another app...".
@@ -73,5 +77,6 @@ Turn the lock off first (by typing the words), then double-click **Uninstall Nig
 - **Little Snitch cuts the internet, closing is the backup** (2026-12-18, owner's choice): the owner has Little Snitch, so the apps stay open offline; closing covers Little Snitch missing, refusing, or its rules being deleted.
 - **No closing at all while Little Snitch works** (2026-12-18, owner's ask): apps open at lock time stay open too. A connection an app already had open may last until it drops by itself; new ones are blocked. A copy of an app in another folder gets its own rule instead of being closed. Typing the words takes the rules out on the same pass.
 - **Three minutes' warning before any app closes** (2026-12-18, owner's ask, first one minute, then three): so nothing unsaved is lost.
+- **Turning off by words or by waiting, one of the two** (2026-12-24, owner's ask): chosen when the lock is turned on, so it can't be swapped for the easier one on a weak evening. The wait counts real time, also while the Mac sleeps or is off.
 - **Windows are AppleScript dialogs, not SwiftUI** (2026-12-14): they're Apple's own windows, need no compiler on the Mac, and could be built and tested from the cloud without a Mac. A SwiftUI version could replace them later if the dialogs feel too plain.
 - **Requests go through a shared folder, decisions stay in the root job** (2026-12-14): the app never needs an admin password after the install, and nothing the user can write changes the lock except through the daemon's checks.
