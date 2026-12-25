@@ -1,0 +1,91 @@
+#!/bin/bash
+# Tor Guard: closes Tor on this Mac whenever it runs, because Tor gets past the
+# DNS filter and every browser block. lockdown.sh installs it as a background
+# job that runs as root, so only an administrator can stop it.
+#   tor-guard              watch for ever (how launchd runs it)
+#   tor-guard --passes N   look N times, then stop (for the tests)
+# It closes: Tor Browser under any app name (macOS tells apps apart by a hidden
+# identifier, which renaming doesn't change), Orbot, and the Tor programs
+# themselves (tor and arti), wherever they came from. It never deletes anything.
+# Written for bash 3.2, the one macOS comes with.
+set -u
+
+EVERY=2                          # seconds between looks
+NOTE_EVERY=60                    # at most one on-screen note per this many seconds
+TOR_APP_IDS="org.torproject."    # apps whose identifier starts with this are Tor
+FAKE="${TOR_GUARD_FAKE:-}"       # tests only: a folder with a made-up process list
+
+processes() { # lines: PID PATH
+  if [ -n "$FAKE" ]; then cat "$FAKE/ps"; return; fi
+  ps -axww -o pid=,comm=
+}
+
+stop_process() { # SIGNAL PID
+  if [ -n "$FAKE" ]; then echo "-$1 $2" >> "$FAKE/kills"; return; fi
+  kill "-$1" "$2" 2>/dev/null
+}
+
+note() { # tells whoever is using the Mac why the app went away
+  local uid
+  if [ "$SECONDS" -lt "$NEXT_NOTE" ]; then return; fi
+  NEXT_NOTE=$((SECONDS + NOTE_EVERY))
+  if [ -n "$FAKE" ]; then echo note >> "$FAKE/notes"; return; fi
+  uid=$(stat -f %u /dev/console) || return
+  [ "$uid" -ne 0 ] || return
+  launchctl asuser "$uid" sudo -u "#$uid" osascript -e \
+    'display notification "Tor gets past your filters, so it stays closed." with title "NSFW Blocker"' \
+    > /dev/null 2>&1 &
+}
+
+app_id() { # the app's hidden identifier, or nothing
+  if [ -x /usr/libexec/PlistBuddy ]; then
+    /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$1/Contents/Info.plist" 2>/dev/null
+  else # not a Mac: the tests' plain-text file
+    sed -n '/CFBundleIdentifier/{n;s/.*<string>\(.*\)<\/string>.*/\1/p;}' "$1/Contents/Info.plist" 2>/dev/null
+  fi
+}
+
+is_tor() { # PATH -> success if this program is Tor
+  case "${1##*/}" in
+    tor | arti | tor-*-darwin-*) return 0 ;;   # the last one is Brave's copy
+  esac
+  case "$1" in
+    /System/* | /usr/*) return 1 ;;            # macOS's own
+    */Orbot.app/*) return 0 ;;
+    *.app/Contents/*)
+      case "$(app_id "${1%%.app/Contents/*}.app")" in "$TOR_APP_IDS"*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+without() { # LINES DROP -> LINES that aren't in DROP. One awk, so a look stays cheap.
+  awk 'NR == FNR { drop[$0]; next } !($0 in drop)' <(printf '%s\n' "$2") <(printf '%s\n' "$1")
+}
+
+NEXT_NOTE=0
+CLEARED=""      # "PID PATH" lines already found not to be Tor, so each is checked once
+ASKED=$'\n'     # "PID PATH" lines already asked to quit
+
+look() {
+  local all line pid path asked=$'\n'
+  all=$(processes | sed 's/^ *\([0-9]*\) */\1 /')
+  while IFS= read -r line; do
+    pid=${line%% *} path=${line#* }
+    if [ -z "$line" ] || ! is_tor "$path"; then continue; fi
+    asked+="$line"$'\n'
+    case "$ASKED" in
+      *$'\n'"$line"$'\n'*) stop_process KILL "$pid" ;;
+      *) stop_process TERM "$pid"
+         echo "$(date '+%Y-%m-%d %H:%M:%S') Closed $path"
+         note ;;
+    esac
+  done < <(without "$all" "$CLEARED")
+  CLEARED=$(without "$all" "$asked")
+  ASKED=$asked
+}
+
+if [ "${1:-}" = --passes ]; then
+  for ((i = 0; i < $2; i++)); do look; done
+  exit 0
+fi
+while :; do look; sleep "$EVERY"; done

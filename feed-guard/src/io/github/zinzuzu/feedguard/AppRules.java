@@ -24,7 +24,7 @@ import java.util.TreeSet;
  *   list is the only way to let an app run.
  * - The news rule, only during the morning news block (see NewsRules): news
  *   apps, even ones on the list. It lifts its pauses when the block ends.
- * - The Tor rule, always on: Tor Browser, even on the list. It keeps
+ * - The Tor rule, always on: Tor Browser, Orbot and other Tor apps, even on the list. It keeps
  *   re-pausing, like the list rule: Tor gets past NextDNS and every filter.
  *
  * Pure Java, so it can be tested off the phone.
@@ -90,13 +90,16 @@ final class AppRules {
             "com.onelouder.baconreader",
             "o.o.joey");
 
-    /** Tor Browser and its alpha and nightly builds: package names that start with this. */
-    static final String TOR_BROWSER_PREFIX = "org.torproject.torbrowser";
+    /** The Tor Project's apps: Tor Browser with its alpha and nightly builds, Orbot and Tor VPN. */
+    static final String TOR_PROJECT_PREFIX = "org.torproject.";
+    /** InviZible Pro, which has Tor built in, in its Play, F-Droid and beta versions. */
+    static final String INVIZIBLE_PREFIX = "pan.alexander.tordnscrypt";
     /** Older Tor browsers with other names: Orfox. */
-    static final Set<String> TOR_BROWSERS = set("info.guardianproject.orfox");
+    static final Set<String> OTHER_TOR_APPS = set("info.guardianproject.orfox");
 
-    static boolean isTorBrowser(String pkg) {
-        return pkg != null && (pkg.startsWith(TOR_BROWSER_PREFIX) || TOR_BROWSERS.contains(pkg));
+    static boolean isTor(String pkg) {
+        return pkg != null && (pkg.startsWith(TOR_PROJECT_PREFIX) || pkg.startsWith(INVIZIBLE_PREFIX)
+                || OTHER_TOR_APPS.contains(pkg));
     }
 
     /** Named like a feed app but left alone: Threads. */
@@ -161,8 +164,8 @@ final class AppRules {
             if (pkg == null || ESSENTIAL.contains(pkg) || in.essential.contains(pkg)) continue;
             // The news hour holds even for listed apps: listing g1 is for the rest of the day.
             if (in.newsBlock && in.newsApps.contains(pkg) && !NOT_A_BROWSER.contains(pkg)) p.newsRule.add(pkg);
-            // Tor Browser holds even for listed apps, and is paused again if someone lifts it.
-            if (isTorBrowser(pkg)) p.torRule.add(pkg);
+            // Tor apps stay paused even when listed, and are paused again if someone lifts it.
+            if (isTor(pkg)) p.torRule.add(pkg);
             if (in.allowed.contains(pkg)) continue;
             boolean browserLike = in.browsers.contains(pkg) || isFeedApp(pkg) || in.extraBlocked.contains(pkg);
             if (browserLike && !NOT_A_BROWSER.contains(pkg)) p.browserRule.add(pkg);

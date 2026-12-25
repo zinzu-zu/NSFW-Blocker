@@ -475,7 +475,7 @@ final class AppGate {
             if (!allNews) Guard.notify(c, Guard.N_APPS_PAUSED,
                     pausedNow.size() <= 4 ? "Paused " + Guard.labels(c, pausedNow) : "Paused " + pausedNow.size() + " apps",
                     allTor
-                            ? "Tor Browser stays paused for good: it gets past NextDNS and every filter on the phone."
+                            ? "Tor apps stay paused for good: Tor gets past NextDNS and every filter on the phone."
                             : fromList
                             ? "Only the apps on your allowlist open. Apps go on the allowlist in OwnDroid's settings for Feed Guard."
                             : "Only Firefox, with the add-on, can show Instagram and Reddit. Other browsers and the Instagram and Reddit apps stay paused.",
