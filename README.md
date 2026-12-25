@@ -12,23 +12,26 @@ A browser extension for Firefox (Mac and Android) and Edge that keeps adult cont
 - **NSFW posts everywhere else, including search**, on new Reddit and old Reddit. Posts carrying Reddit's NSFW flag are hidden. Posts from an adult-only subreddit are also hidden even when nobody tagged the post.
 - **Reddit's "are you over 18?" gate** (`/over18`) and `r/randnsfw`.
 - **Adult media hosts** (redgifs, erome, pornhub, onlyfans and about 25 others in `extension/rules.json`). These are blocked everywhere in the browser, not just on Reddit: pages redirect to the blocked page, and embedded images and videos don't load.
+- **Tor.** It gets past the DNS filter and every browser block, so it's kept closed. On the Mac, Tor Guard closes Tor Browser, Orbot and the `tor` program within a few seconds of opening, and Tor's download site is blocked in every browser the lock covers. On the phone, Feed Guard pauses Tor Browser, Orbot, Tor VPN and InviZible Pro.
 
 ## What it can't catch
 
 - Explicit posts that weren't tagged NSFW, in subreddits that aren't marked adult-only.
 - The Reddit app, and Chrome on Android, where extensions don't run. Reddit's own setting covers those, as described below.
+- Tor on the Mac if someone installs a copy whose program has been renamed, and, everywhere, other tools that get past the filters, such as VPNs. On the phone, OwnDroid's VPN restriction covers those.
 - Browsers the profile doesn't know about, like Opera, Vivaldi or Arc. (Safari is covered: Reddit is blocked there completely, see below.)
 - If Reddit refuses to answer (rate limit, private or banned subreddit), the extension falls back to the subreddit's name (`nsfw`, `gonewild`, `porn`, `hentai` and similar) and checks again an hour later.
 
 ## Mac: how it's locked in
 
-The lock is one macOS configuration profile, installed at the system level, so only an administrator can remove it. It does five things, and doesn't touch any DNS settings:
+The lock is one macOS configuration profile, installed at the system level, so only an administrator can remove it. A small background job, Tor Guard, is installed next to it. Together they do six things, and don't touch any DNS settings:
 
 1. **Firefox force-installs the extension.** Firefox installs it by itself, the Remove and Disable buttons go away, and it applies to every profile. Policies are keyed by app, so a second copy of Firefox in your Downloads folder gets them too.
 2. **Chrome, Brave and Chromium block Reddit completely.** On a Mac without device management, those browsers only force-install extensions from the Chrome Web Store, which charges $5. Blocking Reddit in them is free and leaves no way around the filter, since Reddit then only opens in Firefox. Edge works the same way, unless you publish the extension to Microsoft's free Edge Add-ons store. In that case Edge force-installs it like Firefox does.
 3. **Safari blocks Reddit completely.** Safari can't be made to keep an extension switched on, so it gets the same treatment as Chrome: Reddit, Instagram and Facebook won't open there, and the same goes for Chrome, Brave, Chromium and Edge (Edge only if it doesn't have the extension). This isn't a choice in `lockdown.sh`; it's always on. Messenger.com stays open everywhere. It uses Apple's own web filter, the one behind Screen Time, which also blocks adult sites it recognises and the adult media hosts in `extension/rules.json`. That filter turns off Safari's private windows, and it isn't on a passcode you could reset with your Apple Account: removing it needs the admin password.
 4. **Firefox keeps private windows; nothing else does.** The extension runs inside Firefox's private windows too, so they're filtered the same way. In Chrome, Brave, Chromium and Edge, private windows, Guest mode, new profiles and Brave's Tor windows are turned off. In Firefox, Troubleshoot Mode, `about:profiles` and `about:config` are blocked, because each of those can start Firefox without the extension. Firefox's developer tools (including `about:debugging`) are turned off too, so the add-on's settings, like the date of your last 10-minute feed pass, can't be edited.
 5. **Your everyday account becomes a Standard account, and a friend holds the admin password.** Removing the profile needs that password, so this is what makes it stick.
+6. **Tor Guard closes Tor.** A profile can't stop an app from running, so a background job that belongs to the system (`lockdown/tor-guard`) looks every 2 seconds and closes Tor Browser, under any app name, Orbot, and the `tor` and `arti` programs, for example from Homebrew. It deletes nothing, shows a short note saying why, and writes what it closed to `/Library/Logs/Tor Guard.log`. Stopping it needs the admin password. The profile also blocks torproject.org and its two mirrors in Firefox, Safari, Chrome, Brave, Chromium and Edge.
 
 ## Mac setup
 
@@ -94,6 +97,16 @@ Version 1.3.0 hides Facebook's feed in Firefox. To also block facebook.com in Sa
 5. In **System Settings > General > Device Management**, click **NSFW Blocker** and **Install**, and your friend enters the admin password.
 6. Quit Safari, Chrome and Firefox with Cmd+Q and open them again. In Firefox, facebook.com should show "The feed is turned off", and facebook.com/messages should open. In Safari, facebook.com should show "You cannot browse this page".
 
+## Adding the Tor block to a Mac that's already locked
+
+The add-on doesn't change, so there's nothing to sign.
+
+1. Back up the current folder first: copy everything except `previous-builds` into `previous-builds/nsfw-blocker-<YYYY-MM-DD-HHMM>` inside the blocker's folder.
+2. Replace the `lockdown` folder and `README.md` in the blocker's folder with the new ones.
+3. Run `sudo bash lockdown.sh` in the `lockdown` folder, give the same answers as last time, and type the admin password. It should say "Tor Guard is on".
+4. In **System Settings > General > Device Management**, click **NSFW Blocker** and **Install**, and enter the admin password.
+5. Quit your browsers with Cmd+Q and open them again. torproject.org should be blocked in each. If Tor Browser is installed, opening it should close it again within a few seconds.
+
 ## After the rename to NSFW Blocker (1.4.2)
 
 The add-on, the lock profile and their files are now called NSFW Blocker / `nsfw-blocker`. The locked add-on now lives in `/Library/Application Support/nsfw-blocker`, so run `sudo bash lockdown.sh` once and install the profile, as in "Adding Facebook" step 4 and 5. Until then `update.sh` says the lock still uses its old name. The new profile replaces the old one, because its hidden identifier didn't change. The add-on's ID (`reddit-nsfw-blocker@self-hosted`) didn't change either, so Firefox and addons.mozilla.org treat it as the same add-on.
@@ -107,4 +120,4 @@ The add-on, the lock profile and their files are now called NSFW Blocker / `nsfw
 
 ## Undo (for the admin)
 
-On the Mac, go to System Settings > General > Device Management, remove **NSFW Blocker**, and enter the admin password. Then delete `/Library/Application Support/nsfw-blocker` and, from before the rename, `/Library/Application Support/RedditNSFWBlocker`, if they exist. On Android, reverse the settings above.
+On the Mac, go to System Settings > General > Device Management, remove **NSFW Blocker**, and enter the admin password. To stop Tor Guard, run `sudo launchctl bootout system/local.torguard` and delete `/Library/LaunchDaemons/local.torguard.plist` and `/Library/Application Support/Tor Guard`. Then delete `/Library/Application Support/nsfw-blocker` and, from before the rename, `/Library/Application Support/RedditNSFWBlocker`, if they exist. On Android, reverse the settings above.

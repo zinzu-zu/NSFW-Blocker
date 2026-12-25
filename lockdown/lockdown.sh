@@ -3,8 +3,9 @@
 # Run from Terminal:  sudo bash lockdown.sh
 # Builds one configuration profile that force-installs the extension in
 # Firefox (and Edge, if published there), blocks Reddit, Instagram and
-# Facebook in Safari and the other Chromium browsers, and turns
-# off extra profiles. Firefox keeps its private windows, with the extension
+# Facebook in Safari and the other Chromium browsers, blocks Tor's site in all
+# of them, and turns off extra profiles. It also installs Tor Guard, a small
+# background job that closes Tor whenever it runs. Firefox keeps its private windows, with the extension
 # running in them; the other browsers lose theirs. DNS settings are left alone.
 # A system profile can only be removed with an administrator password.
 set -euo pipefail
@@ -14,6 +15,8 @@ ROOT="$(dirname "$HERE")"
 LIB="/Library/Application Support/nsfw-blocker"
 OUT="$HERE/nsfw-blocker.mobileconfig"
 FF_ID="reddit-nsfw-blocker@self-hosted"
+# Where Tor is downloaded: its own site and its two official mirrors.
+TOR_SITES="torproject.org tor.eff.org tor.calyxinstitute.org"
 
 if [[ $EUID -ne 0 && -z "${DRY_RUN:-}" ]]; then
   echo "Run this with sudo:  sudo bash \"$0\""; exit 1
@@ -47,12 +50,17 @@ read -r -p "Edge Add-ons extension ID (Enter to skip and block Reddit in Edge to
 # Instagram and Facebook are always blocked there too (owner's choice,
 # 2026-11-27), so their feeds only open in Firefox, where the extension hides
 # them. messenger.com stays open in every browser.
-BLOCK_REDDIT="<key>URLBlocklist</key><array><string>reddit.com</string><string>redd.it</string><string>redditmedia.com</string><string>instagram.com</string><string>facebook.com</string></array>"
+TOR_STRINGS="" TOR_PATTERNS=""
+for site in $TOR_SITES; do
+  TOR_STRINGS+="<string>$site</string>"
+  TOR_PATTERNS+="<string>*://*.$site/*</string>"
+done
+BLOCK_REDDIT="<key>URLBlocklist</key><array><string>reddit.com</string><string>redd.it</string><string>redditmedia.com</string><string>instagram.com</string><string>facebook.com</string>$TOR_STRINGS</array>"
 if [[ -n "$EDGE_ID" && ! "$EDGE_ID" =~ ^[a-p]{32}$ ]]; then
   echo "That doesn't look like an extension ID (32 letters a-p)."; exit 1
 fi
 if [[ -n "$EDGE_ID" ]]; then
-  EDGE_EXTRA="<key>ExtensionInstallForcelist</key><array><string>$EDGE_ID;https://edge.microsoft.com/extensionwebstorebase/v1/crx</string></array>"
+  EDGE_EXTRA="<key>ExtensionInstallForcelist</key><array><string>$EDGE_ID;https://edge.microsoft.com/extensionwebstorebase/v1/crx</string></array><key>URLBlocklist</key><array>$TOR_STRINGS</array>"
 else
   EDGE_EXTRA="$BLOCK_REDDIT"
 fi
@@ -68,7 +76,7 @@ u() { uuidgen; }
 # The old key names (filterBlacklist, whitelistEnabled) are used on purpose:
 # Apple renamed them in macOS 15.2, but the old ones still work on every
 # version and the new ones are reported to block less reliably.
-SAFARI_DOMAINS="reddit.com redd.it redditmedia.com instagram.com facebook.com"
+SAFARI_DOMAINS="reddit.com redd.it redditmedia.com instagram.com facebook.com $TOR_SITES"
 RULES="$ROOT/extension/rules.json"
 if [[ -f "$RULES" ]]; then
   SAFARI_DOMAINS="$SAFARI_DOMAINS $(sed -n '/"requestDomains"/,/]/p' "$RULES" | grep -oE '"[a-z0-9.-]+\.[a-z0-9-]+"' | tr -d '"' | sort -u | tr '\n' ' ')"
@@ -85,6 +93,9 @@ safari_urls() {
   done
   for sub in m web mbasic touch; do
     printf '<string>https://%s.facebook.com</string>' "$sub"
+  done
+  for sub in dist archive; do
+    printf '<string>https://%s.torproject.org</string>' "$sub"
   done
 }
 
@@ -134,6 +145,7 @@ cat > "$OUT" <<EOF2
           <key>private_browsing</key><true/>
         </dict>
       </dict>
+      <key>WebsiteFilter</key><dict><key>Block</key><array>$TOR_PATTERNS</array></dict>
       <key>DisableSafeMode</key><true/>
       <key>BlockAboutProfiles</key><true/>
       <key>BlockAboutConfig</key><true/>
@@ -159,6 +171,27 @@ $(chromium_payload com.microsoft.Edge InPrivateModeAvailability BrowserAddProfil
 EOF2
 
 if command -v plutil >/dev/null; then plutil -lint "$OUT"; fi
+
+# --- Tor Guard ---
+# The profile can't stop an app from running, so a background job owned by root
+# closes Tor instead. Running this again replaces it with the version here.
+if [[ -z "${DRY_RUN:-}" ]]; then
+  GUARD="/Library/Application Support/Tor Guard"
+  GUARD_JOB="/Library/LaunchDaemons/local.torguard.plist"
+  launchctl bootout system/local.torguard 2>/dev/null || true
+  mkdir -p "$GUARD"
+  cp "$HERE/tor-guard" "$GUARD/tor-guard"
+  cp "$HERE/local.torguard.plist" "$GUARD_JOB"
+  chown -R root:wheel "$GUARD"; chown root:wheel "$GUARD_JOB"
+  chmod 755 "$GUARD" "$GUARD/tor-guard"; chmod 644 "$GUARD_JOB"
+  # Right after stopping the old one, macOS can refuse for a moment.
+  for try in 1 2 3 4 5; do
+    if launchctl bootstrap system "$GUARD_JOB" 2>/dev/null; then break; fi
+    [[ "$try" -lt 5 ]] || { echo "Tor Guard didn't start. Run this again."; exit 1; }
+    sleep 1
+  done
+  echo "Tor Guard is on: Tor closes whenever it's opened on this Mac."
+fi
 echo
 echo "Profile written to $OUT"
 echo "Opening it now. Then go to System Settings > General > Device Management"

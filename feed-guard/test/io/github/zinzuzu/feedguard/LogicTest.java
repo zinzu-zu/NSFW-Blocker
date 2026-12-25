@@ -781,16 +781,24 @@ public final class LogicTest {
     }
 
     static void torRule() {
-        check("Tor Browser is Tor", AppRules.isTorBrowser("org.torproject.torbrowser"));
-        check("Tor Browser alpha is Tor", AppRules.isTorBrowser("org.torproject.torbrowser_alpha"));
-        check("Orbot isn't a browser", !AppRules.isTorBrowser("org.torproject.android"));
+        check("Tor Browser is Tor", AppRules.isTor("org.torproject.torbrowser"));
+        check("Tor Browser alpha is Tor", AppRules.isTor("org.torproject.torbrowser_alpha"));
+        check("Orbot is Tor", AppRules.isTor("org.torproject.android"));
+        check("Tor VPN is Tor", AppRules.isTor("org.torproject.vpn"));
+        check("InviZible Pro is Tor", AppRules.isTor("pan.alexander.tordnscrypt.stable"));
+        check("Orfox is Tor", AppRules.isTor("info.guardianproject.orfox"));
+        check("a name that only starts alike isn't Tor", !AppRules.isTor("org.torprojector.slides"));
+        check("no name isn't Tor", !AppRules.isTor(null));
         AppRules.Inputs in = phone();
         in.installed = new HashSet<>(in.installed);
         in.installed.add("org.torproject.torbrowser");
-        in.allowed = set("org.torproject.torbrowser");
+        in.installed.add("org.torproject.android");
+        check("Tor: Orbot is paused without being on any list", AppRules.plan(in).pause.contains("org.torproject.android"));
+        in.allowed = set("org.torproject.torbrowser", "org.torproject.android");
         in.handled = set("org.torproject.torbrowser");
         AppRules.Plan plan = AppRules.plan(in);
         check("Tor: paused even when listed and already handled", plan.pause.contains("org.torproject.torbrowser"));
+        check("Tor: Orbot is paused even when listed", plan.pause.contains("org.torproject.android"));
         in.ours = set("org.torproject.torbrowser");
         check("Tor: its pause is never lifted", !AppRules.plan(in).release.contains("org.torproject.torbrowser"));
         in.allowed = set("org.torproject.torbrowser", "com.whatsapp");
