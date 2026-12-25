@@ -30,7 +30,7 @@ The lock is one macOS configuration profile, installed at the system level, so o
 2. **Chrome, Brave and Chromium block Reddit completely.** On a Mac without device management, those browsers only force-install extensions from the Chrome Web Store, which charges $5. Blocking Reddit in them is free and leaves no way around the filter, since Reddit then only opens in Firefox. Edge works the same way, unless you publish the extension to Microsoft's free Edge Add-ons store. In that case Edge force-installs it like Firefox does.
 3. **Safari blocks Reddit completely.** Safari can't be made to keep an extension switched on, so it gets the same treatment as Chrome: Reddit, Instagram and Facebook won't open there, and the same goes for Chrome, Brave, Chromium and Edge (Edge only if it doesn't have the extension). This isn't a choice in `lockdown.sh`; it's always on. Messenger.com stays open everywhere. It uses Apple's own web filter, the one behind Screen Time, which also blocks adult sites it recognises and the adult media hosts in `extension/rules.json`. That filter turns off Safari's private windows, and it isn't on a passcode you could reset with your Apple Account: removing it needs the admin password.
 4. **Firefox keeps private windows; nothing else does.** The extension runs inside Firefox's private windows too, so they're filtered the same way. In Chrome, Brave, Chromium and Edge, private windows, Guest mode, new profiles and Brave's Tor windows are turned off. In Firefox, Troubleshoot Mode, `about:profiles` and `about:config` are blocked, because each of those can start Firefox without the extension. Firefox's developer tools (including `about:debugging`) are turned off too, so the add-on's settings, like the date of your last 10-minute feed pass, can't be edited.
-5. **Your everyday account becomes a Standard account, and a friend holds the admin password.** Removing the profile needs that password, so this is what makes it stick.
+5. **Removing the profile takes a removal password.** System Settings asks for it on top of your Mac password. The lock makes the password itself and only shows it after you type random words or wait some hours, whichever you picked (`lockdown/removal-lock.sh`). **What it doesn't stop:** an administrator can still remove the profile with a command in Terminal, without that password (tested on macOS 27.0.1, 25 December 2026). Closing that gap takes a Standard everyday account, with the admin password somewhere you can't reach on a whim.
 6. **Tor Guard closes Tor.** A profile can't stop an app from running, so a background job that belongs to the system (`lockdown/tor-guard`) looks every 2 seconds and closes Tor Browser, under any app name, Orbot, and the `tor` and `arti` programs, for example from Homebrew. It deletes nothing, shows a short note saying why, and writes what it closed to `/Library/Logs/Tor Guard.log`. Stopping it needs the admin password. The profile also blocks torproject.org and its two mirrors in Firefox, Safari, Chrome, Brave, Chromium and Edge.
 
 ## Mac setup
@@ -47,8 +47,9 @@ The lock is one macOS configuration profile, installed at the system level, so o
 **3. Build and install the profile.**
 - Open Terminal in the `lockdown` folder and run `sudo bash lockdown.sh`.
 - Enter the add-on slug, or press Enter to use the `.xpi`. Then enter the Edge Add-ons ID, or press Enter to skip.
-- The script writes `nsfw-blocker.mobileconfig` and opens it.
-- Go to **System Settings > General > Device Management** (on older macOS, Privacy & Security > Profiles), select **NSFW Blocker** and click **Install**.
+- Pick how you'll get the removal password back: a number of words to type (like `100`) or hours to wait (like `48h`). Enter means 24 hours.
+- The script builds the profile and opens it.
+- Go to **System Settings > General > Device Management** (on older macOS, Privacy & Security > Profiles), double-click **NSFW Blocker** and click **Install**. Leave the Terminal window open until it says **Installed**.
 
 **4. Check it worked.** Quit and reopen your browsers.
 - In Firefox, `about:policies` should list the policies, and on `about:addons` the blocker should have no Remove option.
@@ -56,7 +57,7 @@ The lock is one macOS configuration profile, installed at the system level, so o
 - In Firefox, `reddit.com/r/gonewild` should show the blocked page, in a normal window and in a private window (File > New Private Window).
 - In Safari, reddit.com should show "You cannot browse this page", and File should have no New Private Window.
 
-**5. Hand over admin.** In System Settings > Users & Groups, create an admin account for your friend to set a password on. Then turn off **Allow this user to administer this computer** for your own account.
+**5. (Optional) Close the Terminal gap.** In System Settings > Users & Groups, create a separate admin account whose password you can't reach on a whim. Then turn off **Allow this user to administer this computer** for your own account.
 
 ## Android
 
@@ -107,6 +108,28 @@ The add-on doesn't change, so there's nothing to sign.
 4. In **System Settings > General > Device Management**, click **NSFW Blocker** and **Install**, and enter the admin password.
 5. Quit your browsers with Cmd+Q and open them again. torproject.org should be blocked in each. If Tor Browser is installed, opening it should close it again within a few seconds.
 
+## Adding the removal password to a Mac that's already locked
+
+The add-on doesn't change, so there's nothing to sign.
+
+1. Back up the current folder first: copy everything except `previous-builds` into `previous-builds/nsfw-blocker-<YYYY-MM-DD-HHMM>` inside the blocker's folder.
+2. Replace the `lockdown` folder and `README.md` with the new ones, and add `Get the removal password.command`.
+3. Run `sudo bash lockdown.sh` in the `lockdown` folder, give the same answers as last time, and pick words or hours.
+4. In **System Settings > General > Device Management**, double-click **NSFW Blocker** and **Install**. The Terminal window should then say **Installed**.
+5. To check it, click **NSFW Blocker**, then the minus button. It should ask for a removal password. Type a wrong one: the profile should stay.
+
+## Getting the removal password
+
+Double-click **Get the removal password.command**. If you picked words, it shows them one at a time and gives you the password at the end. If you picked hours, it starts the wait; open it again when the wait is over. During the wait, typing `keep` cancels it.
+
+Once you've seen the password, it no longer protects much, so run `sudo bash lockdown.sh` again to lock with a new one. That's also when you can pick a different number of words or hours. Until you've seen it, running `lockdown.sh` keeps the password and what it costs, so an update can't make the lock weaker.
+
+A few things to know:
+
+- `lockdown.sh` takes the locked profile off and opens the new one, because a profile without the password can't take its place. Nothing is blocked between those two moments, so install the new one right away.
+- The password is in `/Library/Application Support/nsfw-blocker/private`, which only an administrator can read. It isn't written to any log, and the profile file, which also holds it, moves there after installing.
+- Changing the Mac's clock would shorten a wait.
+
 ## After the rename to NSFW Blocker (1.4.2)
 
 The add-on, the lock profile and their files are now called NSFW Blocker / `nsfw-blocker`. The locked add-on now lives in `/Library/Application Support/nsfw-blocker`, so run `sudo bash lockdown.sh` once and install the profile, as in "Adding Facebook" step 4 and 5. Until then `update.sh` says the lock still uses its old name. The new profile replaces the old one, because its hidden identifier didn't change. The add-on's ID (`reddit-nsfw-blocker@self-hosted`) didn't change either, so Firefox and addons.mozilla.org treat it as the same add-on.
@@ -120,4 +143,4 @@ The add-on, the lock profile and their files are now called NSFW Blocker / `nsfw
 
 ## Undo (for the admin)
 
-On the Mac, go to System Settings > General > Device Management, remove **NSFW Blocker**, and enter the admin password. To stop Tor Guard, run `sudo launchctl bootout system/local.torguard` and delete `/Library/LaunchDaemons/local.torguard.plist` and `/Library/Application Support/Tor Guard`. Then delete `/Library/Application Support/nsfw-blocker` and, from before the rename, `/Library/Application Support/RedditNSFWBlocker`, if they exist. On Android, reverse the settings above.
+On the Mac, first get the removal password (see above), and only delete the folders below after the profile is gone, because the password is in one of them. Go to System Settings > General > Device Management, remove **NSFW Blocker**, and enter the admin password and the removal password. To stop Tor Guard, run `sudo launchctl bootout system/local.torguard` and delete `/Library/LaunchDaemons/local.torguard.plist` and `/Library/Application Support/Tor Guard`. Then delete `/Library/Application Support/nsfw-blocker` and, from before the rename, `/Library/Application Support/RedditNSFWBlocker`, if they exist. On Android, reverse the settings above.

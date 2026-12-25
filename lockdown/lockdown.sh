@@ -7,13 +7,16 @@
 # of them, and turns off extra profiles. It also installs Tor Guard, a small
 # background job that closes Tor whenever it runs. Firefox keeps its private windows, with the extension
 # running in them; the other browsers lose theirs. DNS settings are left alone.
-# A system profile can only be removed with an administrator password.
+# System Settings only removes the profile with an administrator password and the
+# profile's removal password, which removal-lock.sh gives you after you type
+# words or wait. Terminal can still remove it without that one.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
 LIB="/Library/Application Support/nsfw-blocker"
 OUT="$HERE/nsfw-blocker.mobileconfig"
+PROFILE_UUID="$(uuidgen)"
 FF_ID="reddit-nsfw-blocker@self-hosted"
 # Where Tor is downloaded: its own site and its two official mirrors.
 TOR_SITES="torproject.org tor.eff.org tor.calyxinstitute.org"
@@ -63,6 +66,28 @@ if [[ -n "$EDGE_ID" ]]; then
   EDGE_EXTRA="<key>ExtensionInstallForcelist</key><array><string>$EDGE_ID;https://edge.microsoft.com/extensionwebstorebase/v1/crx</string></array><key>URLBlocklist</key><array>$TOR_STRINGS</array>"
 else
   EDGE_EXTRA="$BLOCK_REDDIT"
+fi
+
+# --- Removal password ---
+# shellcheck source=removal-lock.sh
+. "$HERE/removal-lock.sh"
+if [[ -n "${DRY_RUN:-}" ]]; then
+  RL_PASSWORD="dry-run-only"
+else
+  OLD_PASSWORD="$(rl_last_password)"  # the installed profile's, empty the first time
+  rl_prepare
+  cp "$HERE/removal-lock.sh" "$HERE/words.txt" "$RL_LIB/"
+  chown -R root:wheel "$RL_LIB"; chmod 755 "$RL_LIB"
+  chmod 644 "$RL_LIB/removal-lock.sh" "$RL_LIB/words.txt"
+  # The profile holds the password, so it's written where only you can read it,
+  # and it moves to the root-only folder once it's installed. The one an earlier
+  # version left here has no password, so it goes too.
+  if [[ -f "$OUT" ]]; then
+    mkdir -p "$ROOT/to_delete"
+    mv "$OUT" "$ROOT/to_delete/nsfw-blocker-$(date +%Y-%m-%d-%H%M%S).mobileconfig"
+  fi
+  OUT="$(mktemp -d /private/tmp/nsfw-blocker.XXXXXX)/nsfw-blocker.mobileconfig"
+  umask 077
 fi
 
 u() { uuidgen; }
@@ -124,12 +149,21 @@ cat > "$OUT" <<EOF2
   <!-- The identifier keeps the old name, so this profile replaces the one
        installed before the rename instead of adding a second lock. -->
   <key>PayloadIdentifier</key><string>local.redditnsfwblocker</string>
-  <key>PayloadUUID</key><string>$(u)</string>
+  <key>PayloadUUID</key><string>$PROFILE_UUID</string>
   <key>PayloadType</key><string>Configuration</string>
   <key>PayloadScope</key><string>System</string>
   <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadRemovalDisallowed</key><true/>
+  <key>HasRemovalPasscode</key><true/>
   <key>PayloadContent</key>
   <array>
+    <dict>
+      <key>PayloadType</key><string>com.apple.profileRemovalPassword</string>
+      <key>PayloadIdentifier</key><string>local.redditnsfwblocker.removalpassword</string>
+      <key>PayloadUUID</key><string>$(u)</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>RemovalPassword</key><string>$RL_PASSWORD</string>
+    </dict>
     <dict>
       <key>PayloadType</key><string>org.mozilla.firefox</string>
       <key>PayloadIdentifier</key><string>local.redditnsfwblocker.firefox</string>
@@ -192,8 +226,9 @@ if [[ -z "${DRY_RUN:-}" ]]; then
   done
   echo "Tor Guard is on: Tor closes whenever it's opened on this Mac."
 fi
+if [[ -n "${DRY_RUN:-}" ]]; then echo "Profile written to $OUT"; exit 0; fi
 echo
-echo "Profile written to $OUT"
-echo "Opening it now. Then go to System Settings > General > Device Management"
-echo "(or Privacy & Security > Profiles), click NSFW Blocker, and Install."
-if [[ -z "${DRY_RUN:-}" ]]; then open "$OUT"; fi
+echo "Opening the profile now. Go to System Settings > General > Device Management"
+echo "(or Privacy & Security > Profiles), double-click NSFW Blocker, and Install."
+chown -R "${SUDO_USER:-root}" "$(dirname "$OUT")"
+rl_install "$OUT" "$PROFILE_UUID" "$OLD_PASSWORD"
