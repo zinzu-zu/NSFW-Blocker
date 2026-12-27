@@ -10,10 +10,16 @@ NL_DEFAULT_WORDS=30             # words to type to turn the lock off
 NL_DEFAULT_APPS="All browsers|Telegram|WhatsApp|Signal|Claude|ChatGPT"
 NL_MIN_WORDS=5
 NL_MAX_WORDS=300
-NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them) or wait (hours)
+NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them), wait (hours) or go (win a game)
 NL_DEFAULT_HOURS=24             # hours to wait, when turning off works by waiting
 NL_MIN_HOURS=1
 NL_MAX_HOURS=168                # a week
+NL_DEFAULT_GO_RANK=15k          # the weakest bot that counts, when turning off takes winning at Go
+NL_DEFAULT_GO_SIZE=13           # the smallest board that counts: 9, 13 or 19
+NL_GO_HOURS=12                  # how long you have to win after asking
+NL_GO_CHECK_SECONDS=30          # how often online-go.com is asked while you play
+NL_GO_TIMEOUT=8                 # longest one question to online-go.com may take
+NL_GO_SITE=online-go.com
 NL_POSTPONES_PER_WEEK=2         # weeks start on Monday
 NL_POSTPONE_MINUTES=60
 NL_WARN_FIRST=30                # minutes before the lock: first cat
@@ -53,6 +59,7 @@ NL_RE_TIME='^([01][0-9]|2[0-3]):[0-5][0-9]$'
 NL_RE_LOOSE_TIME='^([0-9]{1,2}):?([0-9]{2})$'
 NL_RE_APP="^[A-Za-z0-9 ._+&()'-]{1,60}\$"
 NL_RE_NUMBER='^[0-9]{1,4}$'
+NL_RE_RANK='^([0-9]{1,2})([kd])$'
 
 nl_valid_time() { [[ $1 =~ $NL_RE_TIME ]]; }
 
@@ -81,6 +88,20 @@ nl_valid_hours() { [[ $1 =~ $NL_RE_NUMBER ]] && [ "$((10#$1))" -ge "$NL_MIN_HOUR
 
 # nl_hours 1 -> "1 hour", nl_hours 24 -> "24 hours"
 nl_hours() { [ "$1" = 1 ] && echo "1 hour" || echo "$1 hours"; }
+
+# Ranks as online-go.com counts them: 30k = 0, 1k = 29, 1d = 30, 9d = 38.
+nl_rank_number() { # 15k -> 15; fails on anything else
+  [[ $1 =~ $NL_RE_RANK ]] || return 1
+  local n=$((10#${BASH_REMATCH[1]}))
+  if [ "${BASH_REMATCH[2]}" = k ]; then [ "$n" -ge 1 ] && [ "$n" -le 30 ] && echo $((30 - n))
+  else [ "$n" -ge 1 ] && [ "$n" -le 9 ] && echo $((n + 29)); fi
+}
+nl_valid_go_size() { case $1 in 9|13|19) return 0 ;; esac; return 1; }
+# A player's name: anything short on one line, minus characters that could confuse a file.
+nl_valid_player() {
+  [ -n "$1" ] && [ "${#1}" -le 60 ] || return 1
+  case $1 in *[[:cntrl:]]*|*'|'*|*'"'*|*'/'*|*"\\"*) return 1 ;; esac
+}
 
 nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 

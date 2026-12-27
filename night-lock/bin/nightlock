@@ -9,11 +9,14 @@
 #   nightlock check-words N          fails unless N is an allowed number of words
 #   nightlock check-hours N          fails unless N is an allowed number of hours to wait
 #   nightlock on START END OFF APP...   turn the lock on with these settings; OFF is what
-#                                    turning it off takes: 30 (words to type) or 24h (hours to wait)
+#                                    turning it off takes: 30 (words to type), 24h (hours to wait)
+#                                    or go:15k:13:NAME (win at Go on online-go.com as NAME, against
+#                                    a bot of at least 15k, on a board of at least 13x13)
+#   nightlock check-player NAME      says "Found ..." if online-go.com has this player, else why not
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
-#   nightlock unlock                 turn the lock off: opens the words window, or starts the wait
-#   nightlock keep                   cancel the wait, so the lock stays on
+#   nightlock unlock                 turn the lock off: opens the words window, or starts the wait or the Go game
+#   nightlock keep                   cancel the wait or the Go game, so the lock stays on
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=bin/nightlock-lib.sh
@@ -61,6 +64,8 @@ case $cmd in
       words) say "${v:-$NL_DEFAULT_WORDS}" ;;
       method) say "${v:-$NL_DEFAULT_METHOD}" ;;
       hours) say "${v:-$NL_DEFAULT_HOURS}" ;;
+      go_rank) say "${v:-$NL_DEFAULT_GO_RANK}" ;;
+      go_size) say "${v:-$NL_DEFAULT_GO_SIZE}" ;;
       *) say "$v" ;;
     esac ;;
   groups) nl_groups ;;
@@ -69,10 +74,13 @@ case $cmd in
     [[ ${1-} =~ $NL_RE_NUMBER ]] && [ "$1" -ge "$NL_MIN_WORDS" ] && [ "$1" -le "$NL_MAX_WORDS" ] ;;
   check-hours) nl_valid_hours "${1-}" ;;
   on)
-    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours)"; exit 2; }
+    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours, go:15k:13:NAME for Go)"; exit 2; }
     s=$(nl_norm_time "$1") || s=$1
     e=$(nl_norm_time "$2") || e=$2
     case $3 in
+      go:*:*:*)
+        rest=${3#go:}; rank=${rest%%:*}; rest=${rest#*:}
+        off=(method=go "go_rank=$rank" "go_size=${rest%%:*}" "go_user=${rest#*:}") ;;
       *h) off=(method=wait "hours=${3%h}") ;;
       *) off=(method=words "words=$3") ;;
     esac
@@ -88,5 +96,6 @@ case $cmd in
   postpone) request postpone ;;
   unlock) request unlock ;;
   keep) request keep ;;
+  check-player) request check-player "go_user=${1-}" ;;
   *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
 esac

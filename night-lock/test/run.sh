@@ -25,7 +25,9 @@ SH=${NIGHTLOCK_TEST_BASH:-bash}   # set to a bash 3.2 to test like macOS
 pass() { "$SH" bin/nightlock-daemon --once; }
 cli() { # runs the app's helper while the job takes one pass
   "$SH" bin/nightlock "$@" > "$T/cli.out" & local p=$!
-  sleep 0.3; pass; wait "$p"; cat "$T/cli.out"
+  local i=0   # wait for the request itself, so a busy machine doesn't fail a check
+  while [ "$i" -lt 100 ] && kill -0 "$p" 2>/dev/null && ! ls "$PUB/requests/"*.req > /dev/null 2>&1; do sleep 0.05; i=$((i + 1)); done
+  pass; wait "$p"; cat "$T/cli.out"
 }
 dialogs() { cat "$NIGHTLOCK_FAKE/dialogs" 2>/dev/null; }
 clear_fakes() { rm -f "$NIGHTLOCK_FAKE/dialogs" "$NIGHTLOCK_FAKE/kills" "$NIGHTLOCK_FAKE/answer"; }
@@ -271,6 +273,79 @@ check "turning on again starts with no wait running" '[ "$(status enabled)" = 1 
 # --- Settings from before the wait existed ---------------------------------------
 sed -i.bak '/^method=/d; /^hours=/d' "$PRIV/config"; sed -i.bak '/^unlock_at=/d' "$PRIV/state"; pass
 check "older settings keep working, with words" '[ "$(status enabled)" = 1 ] && [ "$(status method)" = words ]'
+
+# --- Turning off by winning at Go -------------------------------------------------
+at "2027-01-21 10:00"; echo @correct > "$NIGHTLOCK_FAKE/answer"; cli unlock > /dev/null
+rm -f "$NIGHTLOCK_FAKE/answer"; pass
+player() { printf '{"results":[{"id":%s,"username":"%s","ui_class":"%s"}]}' "$1" "$2" "$3" > "$NIGHTLOCK_FAKE/ogs-user.json"; }
+# game STARTED(UTC) [key=json ...]: one finished game, me (77) as black beating a 15k bot, with changes
+game() {
+  node -e '
+    var g = {id: 1, mode: "game", rengo: false, black: 77, white: 5, width: 13, height: 13, handicap: 0, komi: "7.50",
+      outcome: "Resignation", black_lost: false, white_lost: true, annulled: false,
+      started: process.argv[1], ended: process.argv[1].replace(/\.\d+Z/, "Z"),
+      players: {black: {id: 77, username: "Me", ui_class: "", ranking: 12}, white: {id: 5, username: "TestBot", ui_class: "bot robot-1", ranking: 15.2}}};
+    process.argv.slice(2).forEach(function (a) { var i = a.indexOf("="); g[a.slice(0, i)] = JSON.parse(a.slice(i + 1)); });
+    console.log(JSON.stringify({results: [g]}));' "$@" > "$NIGHTLOCK_FAKE/ogs-games.json"
+}
+win() { node share/go-check.js win "$NIGHTLOCK_FAKE/ogs-games.json" 77 "$(date -d "2027-01-22T20:00:00Z" +%s)" 15 13; }
+S=2027-01-22T21:00:00.123456Z
+game $S; check "a win counts" '[ "$(win)" = "win	TestBot (15k, 13x13)" ]'
+game $S 'outcome="12.5 points"' 'width=19' 'height=19'; check "by points, on a bigger board" 'win | grep -q "^win.*19x19"'
+game $S black=5 white=77 black_lost=true white_lost=false 'players={"black":{"username":"B","ui_class":"bot","ranking":20}}'
+check "a win as white" 'win | grep -q "^win.B (10k"'
+game 2027-01-22T19:59:59Z; check "a game from before asking doesn't count" '[ "$(win)" = none ]'
+game $S ended=null black_lost=true; check "a game still going doesn't count" '[ "$(win)" = none ]'
+game $S black_lost=true white_lost=false; check "a loss doesn't count" 'win | grep -q "^no.TestBot won"'
+game $S 'outcome="Timeout"'; check "a timeout doesn't count" 'win | grep -q "^no.*Timeout"'
+game $S 'outcome="Cancellation"'; check "a cancelled game doesn't count" 'win | grep -q "^no.*Cancellation"'
+game $S width=9 height=9; check "a small board doesn't count" 'win | grep -q "^no.*too small"'
+game $S width=25; check "an odd board doesn't count" 'win | grep -q "^no"'
+game $S handicap=4; check "handicap stones don't count" 'win | grep -q "^no.*handicap"'
+game $S 'komi="0.50"'; check "a komi head start doesn't count" 'win | grep -q "^no.*head start"'
+game $S 'players={"white":{"username":"Friend","ui_class":"supporter","ranking":25}}'; check "a win against a person doesn't count" 'win | grep -q "^no.*wasn.t against a bot"'
+game $S 'players={"white":{"username":"Easy","ui_class":"bot","ranking":13.9}}'; check "a weak bot doesn't count" 'win | grep -q "^no.*weaker"'
+game $S 'historical_ratings={"white":{"ranking":5}}'; check "the bot's rank at the time counts" 'win | grep -q "^no.*25k"'
+
+player 77 Me ""
+at "2027-01-22 12:00"
+out=$(cli check-player "")
+check "an empty player name is refused" 'grep -q "look like" <<< "$out"'
+out=$(cli check-player me)
+check "finds the player" 'grep -q "Found Me on" <<< "$out"'
+out=$(cli check-player other)
+check "an unknown player is refused" 'grep -q "no player called" <<< "$out"'
+for o in go:99k:13:me go:15k:11:me go:15k:13:other go:x:13:me; do
+  out=$(cli on 21:30 06:30 "$o" Telegram); check "refuses $o" '[ "$(status enabled)" = 0 ]'
+done
+player 5 Me bot; out=$(cli on 21:30 06:30 go:15k:13:me Telegram)
+check "a bot's name is refused" 'grep -q "is a bot" <<< "$out" && [ "$(status enabled)" = 0 ]'
+player 77 Me ""; out=$(cli on 21:30 06:30 go:15k:13:me Telegram Safari)
+check "turns on with Go" '[ "$(status enabled)" = 1 ] && [ "$(status method)" = go ] && grep -q "winning a game of Go on online-go.com as Me" "$PUB/summary.txt"'
+game 2027-01-22T09:00:00Z; at "2027-01-22 21:30"; pass
+check "at night the Go site is blocked too, until you ask" 'model | grep -q "no internet at night" && ! model | grep -q "online-go.com" && [ "$(status enabled)" = 1 ]'
+at "2027-01-22 21:40"; out=$(cli unlock)
+check "asking says what counts" 'grep -q "start a new game as Me against a bot ranked 15k or stronger, on a 13x13 board or bigger, without handicap" <<< "$out" && [ "$(status turning_off)" = yes ]'
+check "and lets the browsers reach the Go site" '[ "$(node share/ls-rules.js count "$NIGHTLOCK_FAKE/lsmodel.json")" = 5 ] && [ "$(node share/ls-rules.js denies "$NIGHTLOCK_FAKE/lsmodel.json")" = 2 ]'
+at "2027-01-22 21:41"; pass
+check "an old win doesn't turn it off" '! grep -q "doesn.t count" "$PUB/summary.txt" && [ "$(status enabled)" = 1 ] && [ "$(status blocking)" = 1 ]'
+game 2027-01-22T21:45:00Z handicap=2; at "2027-01-22 22:00"; pass
+check "says why a game didn't count" '[ "$(status enabled)" = 1 ] && grep -q "had handicap stones against TestBot" "$PUB/summary.txt"'
+cli keep > /dev/null
+check "keeping the lock blocks the Go site again" '! model | grep -q "online-go.com" && [ "$(node share/ls-rules.js denies "$NIGHTLOCK_FAKE/lsmodel.json")" = 2 ]'
+game 2027-01-22T22:01:00Z; at "2027-01-22 22:05"; pass
+check "a win without asking does nothing" '[ "$(status enabled)" = 1 ]'
+cli unlock > /dev/null; mv "$NIGHTLOCK_FAKE/ogs-games.json" "$T/games"; at "2027-01-22 22:10"; pass
+check "online-go.com out of reach: the lock stays, and it says so" '[ "$(status enabled)" = 1 ] && grep -q "Couldn.t reach online-go.com" "$PUB/summary.txt"'
+echo '<html>' > "$NIGHTLOCK_FAKE/ogs-games.json"; at "2027-01-22 22:11"; pass
+check "a strange answer changes nothing" '[ "$(status enabled)" = 1 ]'
+game 2027-01-22T22:12:00Z; clear_fakes; at "2027-01-22 22:30"; pass
+check "winning turns the lock off, with the internet back" '[ "$(status enabled)" = 0 ] && ! model | grep -q "Night Lock" && model | grep -q "my own rule"'
+check "a cat congratulates you" 'dialogs | grep -q "You beat TestBot (15k, 13x13) at Go"'
+cli on 21:30 06:30 go:15k:13:me Telegram > /dev/null
+at "2027-01-23 10:00"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/ogs-games.json"; clear_fakes
+at "2027-01-23 22:00"; pass
+check "after 12 hours without a win the lock stays on" '[ "$(status enabled)" = 1 ] && [ "$(status turning_off)" = no ] && dialogs | grep -q "12 hours to win"'
 
 rm -rf "$T"
 printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"

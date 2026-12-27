@@ -17,11 +17,13 @@ on run
 		set choices to {}
 		if runCli("get can_postpone") is "yes" then set end of choices to "Postpone tonight's lock by 1 hour"
 		set end of choices to "Add an app to the lock"
-		set waits to (runCli("get method") is "wait")
+		set method to runCli("get method")
 		if runCli("get turning_off") is "yes" then
 			set end of choices to "Keep the lock (stop turning it off)"
-		else if waits then
+		else if method is "wait" then
 			set end of choices to "Turn the lock off (wait " & hoursText(runCli("get hours")) & ")"
+		else if method is "go" then
+			set end of choices to "Turn the lock off (win a game of Go)"
 		else
 			set end of choices to "Turn the lock off (type the words)"
 		end if
@@ -35,8 +37,10 @@ on run
 			addApps()
 		else if picked starts with "Keep" then
 			catWindow(tryCli("keep"), {"OK"})
-		else if waits then
+		else if method is "wait" then
 			catWindow(tryCli("unlock"), {"OK"})
+		else if method is "go" then
+			if catWindow(tryCli("unlock"), {"Close", "Open online-go.com"}) is "Open online-go.com" then open location "https://online-go.com/play"
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -172,15 +176,40 @@ on askHours(defaultHours)
 	end repeat
 end askHours
 
+-- A list to pick one line from; Cancel stops the whole thing, as in the other windows.
+on pickOne(thePrompt, theChoices, usual)
+	activate
+	set picked to choose from list theChoices with title "Night Lock" with prompt thePrompt default items {usual} OK button name "Next" cancel button name "Cancel"
+	if picked is false then error number -128
+	return item 1 of picked
+end pickOne
+
+on askGo()
+	set playerName to runCli("get go_user")
+	repeat
+		activate
+		set playerName to text returned of (display dialog "What is your player name on online-go.com?" & return & return & "Night Lock looks at this player's games to see that you won. No password needed. If you don't have an account yet, make one there first." with title "Night Lock" default answer playerName buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		set answer to tryCli("check-player " & quoted form of playerName)
+		if answer starts with "Found " then exit repeat
+		catWindow(answer, {"OK"})
+	end repeat
+	set rank to pickOne("How strong must the bot be, at least?" & return & return & "k is kyu: 25k is a beginner, 1k is strong. d is dan: stronger still. online-go.com shows each bot's rank.", {"25k", "20k", "18k", "15k", "12k", "10k", "8k", "5k", "3k", "1k", "1d", "3d", "5d"}, runCli("get go_rank"))
+	set boardSize to pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, runCli("get go_size"))
+	return "go:" & rank & ":" & boardSize & ":" & playerName
+end askGo
+
 -- How turning the lock off will work. Returns what the helper's "on" takes:
--- "30" for words to type, "24h" for hours to wait.
+-- "30" for words to type, "24h" for hours to wait, "go:15k:13:NAME" for a win at Go.
 on askTurningOff()
 	set typeIt to "Type words"
 	set waitIt to "Wait some hours"
+	set winIt to "Win a game of Go"
 	set usual to typeIt
-	if runCli("get method") is "wait" then set usual to waitIt
-	activate
-	set b to button returned of (display dialog "What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." with title "Night Lock" buttons {"Cancel", waitIt, typeIt} default button usual cancel button "Cancel")
+	set method to runCli("get method")
+	if method is "wait" then set usual to waitIt
+	if method is "go" then set usual to winIt
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it turns off once you beat a bot on online-go.com.", {typeIt, waitIt, winIt}, usual)
+	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))
 end askTurningOff
@@ -200,7 +229,9 @@ on turnOn()
 	set startTime to askTime("When should the lock start each night? Use 24-hour time, like 21:30.", runCli("get start"))
 	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
 	set offRule to askTurningOff()
-	if offRule ends with "h" then
+	if offRule starts with "go:" then
+		set price to "win a game of Go against a bot on online-go.com. Only a game you start after asking counts, without handicap"
+	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else
 		set price to "type " & offRule & " random words"
