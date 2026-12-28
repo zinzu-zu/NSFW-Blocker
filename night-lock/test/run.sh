@@ -341,16 +341,32 @@ check "online-go.com out of reach: the lock stays, and it says so" '[ "$(status 
 echo '<html>' > "$NIGHTLOCK_FAKE/ogs-games.json"; at "2027-01-22 22:11"; pass
 check "a strange answer changes nothing" '[ "$(status enabled)" = 1 ]'
 game 2027-01-22T22:12:00Z; clear_fakes; at "2027-01-22 22:30"; pass
-check "winning turns the lock off, with the internet back" '[ "$(status enabled)" = 0 ] && ! model | grep -q "Night Lock" && model | grep -q "my own rule"'
+check "winning opens the lock, with the internet back" '[ "$(status enabled)" = 1 ] && [ "$(status open)" = yes ] && [ "$(status blocking)" = 0 ] && ! model | grep -q "Night Lock" && model | grep -q "my own rule"'
 check "a cat congratulates you" 'dialogs | grep -q "You beat TestBot (15k, 13x13) at Go"'
+check "and says until when" 'grep -q "Night Lock is open until 01:30" "$NIGHTLOCK_FAKE/dialogs" && grep -q "open until Saturday 23 January at 01:30" "$PUB/summary.txt"'
+out=$(cli unlock); check "asking again while open changes nothing" 'grep -q "already open" <<< "$out" && [ "$(status turning_off)" = no ]'
+clear_fakes; at "2027-01-23 00:55"; pass; check "still open 3 hours minus a bit, no cat yet" '[ "$(status open)" = yes ] && [ -z "$(dialogs)" ]'
+at "2027-01-23 01:01"; pass; check "a cat 30 minutes before it closes again" 'dialogs | grep -q "at 01:30"'
+clear_fakes; at "2027-01-23 01:26"; pass; check "and 5 minutes before" 'dialogs | grep -q "At 01:30 the apps go offline"'
+at "2027-01-23 01:30"; pass
+check "after 3 hours it closes again by itself" '[ "$(status open)" = no ] && [ "$(status blocking)" = 1 ] && model | grep -q "no internet at night"'
+out=$(cli on 21:30 06:30 5 Telegram); check "and its settings are fixed again" 'grep -q "already on" <<< "$out"'
+game 2027-01-23T04:45:00Z; at "2027-01-23 04:40"; cli unlock > /dev/null; clear_fakes; at "2027-01-23 05:00"; pass; clear_fakes
+at "2027-01-23 06:10"; pass; check "a win late in the night: open until morning, no false warning" '[ "$(status blocking)" = 0 ] && [ -z "$(dialogs)" ]'
+at "2027-01-23 21:30"; pass; check "locked again the next night" '[ "$(status blocking)" = 1 ]'
+at "2027-01-23 21:40"; cli unlock > /dev/null; game 2027-01-23T21:45:00Z; at "2027-01-23 21:50"; pass
+out=$(cli keep); check "you can close it again sooner" 'grep -q "closed again" <<< "$out" && [ "$(status open)" = no ] && [ "$(status blocking)" = 1 ]'
+cli unlock > /dev/null; game 2027-01-23T21:55:00Z; at "2027-01-23 22:00"; pass
 out=$(cli on 21:30 06:30 go::9:me Telegram)
+check "while open, the settings can be changed, and it stays open" '[ "$(status go_size)" = 9 ] && [ "$(status open)" = yes ] && grep -q "stays open until" <<< "$out"'
 check "without a rank, the bot to beat is amybot-beginner" 'grep -q "against amybot-beginner, or any bot at least as strong (25k), on a 9x9 board or bigger" <<< "$out"'
-game 2027-01-23T00:15:00Z width=9 height=9 'players={"white":{"id":605979,"username":"amybot-beginner","ui_class":"bot","ranking":5}}'
-at "2027-01-23 00:10"; cli unlock > /dev/null; at "2027-01-23 01:00"; pass
-check "beating it turns the lock off" '[ "$(status enabled)" = 0 ] && grep -q "beating amybot-beginner (25k, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+cli keep > /dev/null
+game 2027-01-24T00:15:00Z width=9 height=9 'players={"white":{"id":605979,"username":"amybot-beginner","ui_class":"bot","ranking":5}}'
+at "2027-01-24 00:10"; cli unlock > /dev/null; at "2027-01-24 01:00"; pass
+check "beating it opens the lock" '[ "$(status open)" = yes ] && grep -q "Beat amybot-beginner (25k, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
 cli on 21:30 06:30 go::13:me Telegram > /dev/null
-at "2027-01-23 10:00"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/ogs-games.json"; clear_fakes
-at "2027-01-23 22:00"; pass
+at "2027-01-24 10:00"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/ogs-games.json"; clear_fakes
+at "2027-01-24 22:00"; pass
 check "after 12 hours without a win the lock stays on" '[ "$(status enabled)" = 1 ] && [ "$(status turning_off)" = no ] && dialogs | grep -q "12 hours to win"'
 
 # --- Turning off by winning at Go in Just Go ----------------------------------------
@@ -362,7 +378,7 @@ saved() {
   printf '{\n    "$id": 0,\n    "$type": "0|GameRecord, Assembly-CSharp",\n    "BlackName": "%s",\n    "WhiteName": "%s",\n    "BoardSize": %s,\n    "GameEnvironment": 1,\n    "GameMode": %s,\n    "GameResult": %s,\n    "ResultDetails": "x",\n    "Moves": {\n        "$id": 1,\n        "$rlength": 2,\n        "$rcontent": [\n            {\n                "$id": 2,\n                "x": -2,\n                "y": -2\n            },\n            $iref:2\n        ]\n    },\n    "Handicap": {\n        "$id": 3,\n        "$rlength": %s,\n        "$rcontent": [\n        ]\n    },\n    "WhiteWinRates": {\n        "$rcontent": [\n            NaN,\n            0.5\n        ]\n    }\n}' \
     "$2" "$3" "$5" "${7-0}" "$4" "${6-0}" > "$JG/match_$t.sav"
 }
-at "2027-01-24 10:00"; cli keep > /dev/null; load_off() { sed -i "s/^enabled=.*/enabled=0/" "$PRIV/state"; pass; }; load_off
+at "2027-01-25 10:00"; cli keep > /dev/null; load_off() { sed -i "s/^enabled=.*/enabled=0/" "$PRIV/state"; pass; }; load_off
 out=$(cli just-go-levels); check "Just Go not installed: says so" 'grep -q "Couldn.t find Just Go" <<< "$out"'
 mkdir -p "$JG"
 out=$(cli just-go-levels); check "no games yet: says what to do" 'grep -q "two different levels" <<< "$out"'
@@ -375,15 +391,15 @@ for o in justgo:13:Legend justgo:11:Novice justgo:13: "justgo:13:Amateur|Novice"
 done
 out=$(cli on 21:30 06:30 justgo:13:Novice Telegram Safari)
 check "turns on with Just Go" '[ "$(status enabled)" = 1 ] && [ "$(status go_where)" = justgo ] && grep -q "in Just Go as Zed (against the computer at level Novice or stronger, on a 13x13 board or bigger, without handicap)" <<< "$out"'
-saved "2027-01-24 21:00" Zed Novice 1 13; at "2027-01-24 21:40"; pass; out=$(cli unlock)
+saved "2027-01-25 21:00" Zed Novice 1 13; at "2027-01-25 21:40"; pass; out=$(cli unlock)
 check "asking says what counts" 'grep -q "Open Just Go and start a new game against the computer at level Novice" <<< "$out"'
-at "2027-01-24 21:41"; pass
+at "2027-01-25 21:41"; pass
 check "a win from before asking doesn't count" '[ "$(status enabled)" = 1 ] && [ "$(status turning_off)" = yes ]'
 check "online-go.com stays blocked" '! model | grep -q "online-go.com" && model | grep -q "no internet at night"'
 m=42
 nope() { # NAME WHY saved-arguments: a game that must not turn the lock off
   local name=$1 why=$2; shift 2
-  saved "2027-01-24 21:$m" "$@"; m=$((m + 1)); at "2027-01-24 21:$m"; pass
+  saved "2027-01-25 21:$m" "$@"; m=$((m + 1)); at "2027-01-25 21:$m"; pass
   check "Just Go: $name" '[ "$(status enabled)" = 1 ] && grep -q "$why" "$PUB/summary.txt"'
 }
 nope "a loss doesn't count" "Novice won that one" Zed Novice 2 13
@@ -393,15 +409,24 @@ nope "handicap stones don't count" "handicap stones" Zed Novice 1 13 2
 nope "a weaker level doesn't count" "not Zed against Novice" Zed Beginner 1 13
 nope "a level it doesn't know doesn't count" "not Zed against Novice" Zed Mystery 1 13
 nope "under another name doesn't count" "not Zed against Novice" Novice Beginner 2 13
-echo '{"half' > "$JG/match_$(date -d "2027-01-24 21:50" +%s).sav"; at "2027-01-24 21:51"; pass
+echo '{"half' > "$JG/match_$(date -d "2027-01-25 21:50" +%s).sav"; at "2027-01-25 21:51"; pass
 check "a broken file changes nothing" '[ "$(status enabled)" = 1 ]'
-saved "2027-01-24 21:52" Novice Zed 2 13; clear_fakes; at "2027-01-24 21:53"; pass
-check "winning in Just Go turns the lock off, with the internet back" '[ "$(status enabled)" = 0 ] && ! model | grep -q "Night Lock" && dialogs | grep -q "You beat Novice (Just Go, 13x13) at Go"'
+saved "2027-01-25 21:52" Novice Zed 2 13; clear_fakes; at "2027-01-25 21:53"; pass
+check "winning in Just Go opens the lock, with the internet back" '[ "$(status open)" = yes ] && ! model | grep -q "Night Lock" && dialogs | grep -q "You beat Novice (Just Go, 13x13) at Go"'
 
 check "Just Go starts from Amateur" '[ "$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get jg_level)$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get jg_size)" = Amateur9 ]'
-cli on 21:30 06:30 justgo:9:Novice Telegram > /dev/null; at "2027-01-24 22:00"; cli unlock > /dev/null
-saved "2027-01-24 22:05" Zed Amateur 1 9; at "2027-01-24 22:06"; pass
-check "a stronger level counts too, and 9x9 when chosen" '[ "$(status enabled)" = 0 ] && grep -q "beating Amateur (Just Go, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+cli on 21:30 06:30 justgo:9:Novice Telegram > /dev/null; cli keep > /dev/null; at "2027-01-25 22:00"; cli unlock > /dev/null
+saved "2027-01-25 22:05" Zed Amateur 1 9; at "2027-01-25 22:06"; pass
+check "a stronger level counts too, and 9x9 when chosen" '[ "$(status open)" = yes ] && grep -q "Beat Amateur (Just Go, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+
+# the levels themselves, straight from the reader: fine to be quick
+levels=$(bash -c '. bin/nightlock-lib.sh; echo "Amateur|${NL_JUSTGO_LEVELS#*Amateur|}"')
+for l in Qualified Experienced Proficient Semi-Pro Expert Master "Top Player" professional "Grand Master" Legend Novice Amateur; do
+  rm -f "$JG"/*; saved "2027-01-26 10:00" Zed "$l" 1 9
+  r=$(node share/go-check.js justgo-win Zed "$levels" 9 "$JG"/*)
+  if [ "$l" = Novice ]; then check "from Amateur up, $l doesn't count" '[ "${r%%	*}" = no ]'
+  else check "from Amateur up, $l counts" '[ "${r%%	*}" = win ]'; fi
+done
 
 rm -rf "$T"
 printf '\n%s of %s checks passed.\n' $((n - fails)) "$n"

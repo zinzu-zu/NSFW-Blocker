@@ -140,10 +140,13 @@ function justGoLevels(paths) {
   return me + "\t" + levels.join("|");
 }
 
+// Capitals, spaces and hyphens don't matter: "Semi-Pro" is "semi pro".
+function levelKey(name) { return name.toLowerCase().replace(/[ -]/g, ""); }
+
 function justGoWhyNot(g, me, levels, minSize) {
   var iAmBlack = g.black === me, level = iAmBlack ? g.white : g.black;
-  if (g.black === g.white || (!iAmBlack && g.white !== me) || levels.indexOf(level) < 0)
-    return { why: "it was " + g.black + " against " + g.white + ", not " + me + " against " + levels.join(" or ") };
+  if (g.black === g.white || (!iAmBlack && g.white !== me) || levels.map(levelKey).indexOf(levelKey(level)) < 0)
+    return { why: "it was " + g.black + " against " + g.white + ", not " + me + " against " + levels[0] + (levels.length > 1 ? " or stronger" : "") };
   if (g.GameResult !== (iAmBlack ? BLACK_WON : WHITE_WON)) return { why: level + " won that one" };
   if (!(g.BoardSize >= minSize))
     return { why: "your win against " + level + " was on a " + clean(g.BoardSize) + "x" + clean(g.BoardSize) + " board, which is too small" };

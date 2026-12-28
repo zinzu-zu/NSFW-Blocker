@@ -20,15 +20,17 @@ NL_GO_BOT_PAGE="https://online-go.com/player/605979/"
 NL_DEFAULT_GO_RANK=25k          # that bot's rank. Bots at least this strong count too, in case it's away
 NL_DEFAULT_GO_SIZE=13           # the smallest board that counts: 9, 13 or 19
 NL_GO_HOURS=12                  # how long you have to win after asking
+NL_GO_OPEN_HOURS=3              # how long a win opens the lock; then it closes again by itself
 NL_GO_CHECK_SECONDS=30          # how often online-go.com is asked while you play
 NL_GO_TIMEOUT=8                 # longest one question to online-go.com may take
 NL_GO_SITE=online-go.com
 NL_JUSTGO_GAMES="Library/Application Support/com.Studio-Amateur.JustGo/RecentGames"   # in your home folder
 NL_DEFAULT_JUSTGO_LEVEL=Amateur # the weakest level that counts, and the smallest board (owner's choice)
 NL_DEFAULT_JUSTGO_SIZE=9
-# Just Go's levels, weakest first, as far as they're known. Levels after the chosen
-# one count too; a level missing here counts only when it's the chosen one itself.
-NL_JUSTGO_LEVELS="Beginner|Novice|Amateur|Legend"
+# Just Go's levels, weakest first: from Amateur (10k) up to Legend (9p), as the owner
+# read them in the game. Levels after the chosen one count too; a level missing here
+# counts only when it's the chosen one itself. Capitals, spaces and hyphens don't matter.
+NL_JUSTGO_LEVELS="Beginner|Novice|Amateur|Qualified|Experienced|Proficient|Semi-pro|Expert|Master|Top player|Professional|Grand master|Legend"
 NL_JUSTGO_PAGE="steam://rungameid/1862520"   # starts Just Go
 NL_JUSTGO_MAX_BYTES=2000000     # a bigger "saved game" isn't one
 NL_JUSTGO_LOOK_BACK=60          # how many of the newest saved games are read to list the levels
@@ -116,6 +118,9 @@ nl_valid_player() {
   case $1 in *[[:cntrl:]]*|*'|'*|*'"'*|*'/'*|*"\\"*) return 1 ;; esac
 }
 
+# "Semi-Pro" and "semi pro" are the same level: semipro
+nl_level_key() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d ' -'; }
+
 nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # key=value files: read one key (never sourced, so a file can't run code).
@@ -133,7 +138,7 @@ nl_get() { # FILE KEY [DEFAULT]
 nl_hm() { nl_fmt "$1" '%H:%M'; }
 
 # nl_day_hm EPOCH -> "Friday 25 December at 21:30"
-nl_day_hm() { nl_fmt "$1" '%A %d %B at %H:%M' | sed 's/ 0/ /'; }
+nl_day_hm() { nl_fmt "$1" '%A %d %B at %H:%M' | sed 's/^\([A-Za-z]*\) 0/\1 /'; }
 
 # Members of a group from apps.txt, one per line; an app outside every group
 # is itself.

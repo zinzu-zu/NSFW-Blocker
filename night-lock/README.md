@@ -11,10 +11,10 @@ Night Lock puts the apps you pick to sleep every night on your Mac, from 21:30 u
 - **Postpone by 1 hour, twice a week.** From 21:00 on, the warning window and the app have a "Postpone 1 hour" button. It works once a night and twice a week (weeks start on Monday). During the lock, a postpone gives you one hour from that moment.
 - **Hard to turn off.** Turning the lock off means typing random words that Night Lock shows you, like Cold Turkey. You pick how many words (5 to 300) before you turn the lock on. The words can't be copied and pasted: they carry invisible characters, so only typing them works.
 - **Or turn it off by waiting.** Instead of words, you can choose a wait (1 to 168 hours, 24 suggested) when you turn the lock on. Asking to turn it off then starts the wait, and the lock keeps working every night until the wait is over. You can change your mind any time with **Keep the lock**; asking again later starts the wait from the beginning.
-- **Or turn it off by winning at Go.** You choose where to play, and the smallest board that counts (13x13 suggested, 9x9 is possible). Asking to turn the lock off then gives you 12 hours to win, without handicap, and Night Lock turns off by itself when you do.
+- **Or open it by winning at Go.** A win opens the lock for 3 hours; then it closes again by itself, with the cats warning you 30 and 5 minutes before. You choose where to play, and the smallest board that counts (13x13 suggested, 9x9 is possible). Asking to open the lock then gives you 12 hours to win, without handicap, and Night Lock opens by itself when you do. While it's open you can change its settings, or close it again sooner.
   - **online-go.com:** you play the bot [amybot-beginner](https://online-go.com/player/605979/) (25k) on online-go.com; you give your player name there. The game must start after you ask, be against that bot or one at least as strong, have no komi head start for you, and end by points or resignation. Night Lock looks at your public games every 30 seconds. During the lock your browsers can open online-go.com and nothing else, only while you're playing for it (this needs Little Snitch).
   - **Just Go**, the Steam game: you play the computer on the Mac, without internet, at the level you choose or a stronger one (Amateur on 9x9 suggested). You pick from the levels you've finished a game against. Night Lock reads the games Just Go saves in your Library. The game must end after you ask, against such a level, under your usual name in Just Go.
-- **Fixed while it is on.** While the lock is on, its times and the way to turn it off can't be changed, and apps can be added but not removed.
+- **Fixed while it is on.** While the lock is on (and not opened by a win), its times and the way to turn it off can't be changed, and apps can be added but not removed.
 - **The morning end time** is 06:30 unless you pick another one when you turn the lock on.
 
 ## How the internet is cut
@@ -28,7 +28,7 @@ For this, Little Snitch needs **Allow access via Terminal** turned on (Little Sn
 1. Put this folder in `~/Claude Projects/Scripts/Night Lock`.
 2. Double-click **Install Night Lock.command**. If macOS won't open it the first time, right-click it and choose **Open**.
 3. Type your Mac password when it asks. (If your account isn't an administrator, a window asks for an administrator's name and password.) It then says whether Little Snitch works with Night Lock.
-4. Say **y** to open Night Lock, choose **Turn on...**, and pick your apps, the start and end times, and what turning it off takes: typing words, waiting or winning at Go.
+4. Say **y** to open Night Lock, choose **Turn on...**, and pick your apps, the start and end times, and what turning it off takes: typing words or waiting, or a win at Go that opens it for 3 hours.
 
 Running the installer again updates Night Lock and keeps your settings. The previous version moves to `~/Claude Projects/Scripts/previous-builds/night-lock-<date>`.
 
@@ -36,13 +36,14 @@ Running the installer again updates Night Lock and keeps your settings. The prev
 
 Open **Night Lock** from Applications (the cat in a nightcap). It shows what the lock is doing and lets you:
 
-- **Turn on...** (when it's off): pick the apps, the times, and what turning it off takes: typing words, waiting some hours or winning at Go.
+- **Turn on...** (when it's off): pick the apps, the times, and what turning it off takes: typing words, waiting some hours, or a win at Go that opens it for 3 hours.
 - **Postpone tonight's lock by 1 hour** (from 21:00, when you have postpones left).
 - **Add an app to the lock**: one of the groups, or any app with "Another app...".
 - **Turn the lock off (type the words)**: a window with the words opens. Type them, then click **Turn it off**. Pressing Enter keeps the lock. If a word is wrong, the window opens again with the same words and your typing still in the box, and it says which word to fix.
 - **Turn the lock off (wait 24 hours)**, if you chose waiting: starts the wait and says when it ends. A cat tells you when the lock is off.
-- **Turn the lock off (win a game of Go)**, if you chose Go: says what counts and opens the bot's page (**Challenge** starts a game there) or Just Go. Night Lock's window then shows until when you can win, and why a finished game didn't count.
-- **Keep the lock (stop turning it off)**, during the wait or the Go game: cancels it.
+- **Open the lock for 3 hours (win a game of Go)**, if you chose Go: says what counts and opens the bot's page (**Challenge** starts a game there) or Just Go. Night Lock's window then shows until when you can win, and why a finished game didn't count.
+- **Keep the lock (never mind)**, during the wait or the Go game: cancels it.
+- **Close the lock again now** and **Change the settings...**, during the 3 hours after a win.
 
 ## Where things are
 
@@ -55,7 +56,7 @@ Open **Night Lock** from Applications (the cat in a nightcap). It shows what the
 
 ## Uninstall
 
-Turn the lock off first (by typing the words, waiting or winning at Go), then double-click **Uninstall Night Lock.command**. Nothing is deleted: the files move into a `to_delete` folder next to it, for you to empty. While the lock is on, the uninstaller refuses.
+Turn the lock off first (by typing the words or waiting), then double-click **Uninstall Night Lock.command**. Nothing is deleted: the files move into a `to_delete` folder next to it, for you to empty. While the lock is on, the uninstaller refuses. If yours opens by winning at Go: win, choose **Change the settings...** and pick typing words, then turn it off that way.
 
 ## Limits, honestly
 
@@ -87,5 +88,6 @@ Turn the lock off first (by typing the words, waiting or winning at Go), then do
 - **Turning off by words or by waiting, one of the two** (2026-12-24, owner's ask): chosen when the lock is turned on, so it can't be swapped for the easier one on a weak evening. The wait counts real time, also while the Mac sleeps or is off.
 - **Winning at Go is checked on online-go.com** (2026-12-27, owner's ask): its public records say who won, against which bot and when, so nothing on the Mac can fake a win. The bot is amybot-beginner (2026-12-28, owner's choice). Bots at least as strong count too, so the lock can still be turned off if that one is away; a bot may be one rank weaker, since ranks move from day to day.
 - **Or in Just Go, the owner picks** (2026-12-28, owner's ask): it works offline and needs no account, but its proof is weaker (see Limits). Amateur on 9x9 is the least that counts (owner's choice). The files name the level without saying how strong it is, so the order is in `NL_JUSTGO_LEVELS`; a level that isn't listed there counts only when it's the chosen one. The levels offered are the ones already played, so a misspelled level can't make the lock impossible to turn off. The files don't say which side is you, so your name is the one in most games, remembered when the lock is turned on: renaming yourself after a level doesn't help.
+- **A win at Go opens the lock for 3 hours, it doesn't turn it off** (2026-12-28, owner's ask): inside, the lock stays on and only tonight's start moves, as with a postpone, so the warnings and Little Snitch need nothing extra. Settings can be changed in those hours; otherwise nothing could ever change them. `NL_GO_OPEN_HOURS` sets the length.
 - **Windows are AppleScript dialogs, not SwiftUI** (2026-12-14): they're Apple's own windows, need no compiler on the Mac, and could be built and tested from the cloud without a Mac. A SwiftUI version could replace them later if the dialogs feel too plain.
 - **Requests go through a shared folder, decisions stay in the root job** (2026-12-14): the app never needs an admin password after the install, and nothing the user can write changes the lock except through the daemon's checks.

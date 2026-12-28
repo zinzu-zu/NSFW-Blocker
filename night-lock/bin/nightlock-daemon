@@ -2,7 +2,7 @@
 # Night Lock's background job. launchd runs it as root, all the time
 # (/Library/LaunchDaemons/com.zinzu.nightlock.plist). Every few seconds it:
 #   1. reads the requests the Night Lock app drops in /Users/Shared/Night Lock/requests
-#      (turn on, add an app, postpone, turn off by typing words, by waiting or by winning at Go);
+#      (turn on, add an app, postpone, turn off by typing words or waiting, open it for some hours by winning at Go);
 #   2. during the night, takes the listed apps' internet away with Little Snitch
 #      (when it's installed and allows Terminal access) and leaves them open,
 #      or else closes them, with a three-minute "save your work" cat first;
@@ -199,6 +199,8 @@ load() {
   [[ $UNLOCK_AT =~ ^[0-9]+$ ]] || UNLOCK_AT=0
   GO_SINCE=$(nl_get "$STATE" go_since 0)     # when you asked to play Go for it; 0 = not playing
   [[ $GO_SINCE =~ ^[0-9]+$ ]] || GO_SINCE=0
+  OPEN_UNTIL=$(nl_get "$STATE" open_until 0) # after a win at Go: open until then, then on again
+  [[ $OPEN_UNTIL =~ ^[0-9]+$ ]] || OPEN_UNTIL=0
   GO_LAST=$(nl_get "$STATE" go_last 0)
   GO_NOTE=$(nl_get "$STATE" go_note)
   LS_GO=$(nl_get "$STATE" ls_go 0)           # 1: the night rules now let online-go.com through
@@ -243,6 +245,7 @@ save_state() {
       "$ENABLED" "$UNLOCK_AT" "$PP_NIGHT" "$PP_UNTIL" "$PP_USED"
     printf 'warn_target=%s\nwarn_level=%s\nnight_target=%s\nlast_note=%s\nterms=%s\n' \
       "$WARN_TARGET" "$WARN_LEVEL" "$NIGHT_TARGET" "$LAST_NOTE" "$TERMS"
+    printf 'open_until=%s\n' "$OPEN_UNTIL"
     printf 'go_since=%s\ngo_last=%s\ngo_note=%s\nls_go=%s\n' "$GO_SINCE" "$GO_LAST" "$GO_NOTE" "$LS_GO"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
     printf 'ls_on=%s\nls_failed=%s\nls_last=%s\nrestart=%s\nclose_warned=%s\n' \
@@ -275,11 +278,15 @@ compute() {
   EFF_E=$START_E
   if [ "$PP_NIGHT" = "$NIGHT" ] && [ "$PP_UNTIL" -gt "$START_E" ]; then
     EFF_E=$PP_UNTIL
-    [ "$EFF_E" -gt "$END_E" ] && EFF_E=$END_E
   fi
+  [ "$OPEN_UNTIL" -gt "$EFF_E" ] && EFF_E=$OPEN_UNTIL
+  [ "$EFF_E" -gt "$END_E" ] && EFF_E=$END_E
   BLOCKING=0
   if [ "$ENABLED" = 1 ] && [ "$NOW" -ge "$EFF_E" ] && [ "$NOW" -lt "$END_E" ]; then BLOCKING=1; fi
 }
+
+# Open for a few hours, because you won at Go.
+is_open() { [ "$ENABLED" = 1 ] && [ "$NOW" -lt "$OPEN_UNTIL" ]; }
 
 postpones_left() {
   local used=0 tok
@@ -303,7 +310,12 @@ apps_pretty() { printf '%s' "$APPS" | sed 's/|/, /g'; }
 
 has_app() { case "|$APPS|" in *"|$1|"*) return 0 ;; esac; return 1; }
 
-# What turning the lock off takes, for the end of a sentence.
+# "Turning it off takes" or, with Go, "Opening it for 3 hours takes".
+price_of() {
+  if [ "$METHOD" = go ]; then echo "Opening it for $(nl_hours "$NL_GO_OPEN_HOURS") $1"; else echo "Turning it off $1"; fi
+}
+
+# What that takes, for the end of the sentence.
 unlock_price() {
   case $METHOD in
     wait) echo "waiting $(nl_hours "$HOURS")" ;;
@@ -315,11 +327,13 @@ unlock_price() {
 
 # The chosen level of Just Go and the stronger ones: A|B|C.
 levels_that_count() {
-  local all="|$NL_JUSTGO_LEVELS|"
-  case $all in
-    *"|$JG_LEVEL|"*) all="$JG_LEVEL|${all#*"|$JG_LEVEL|"}"; echo "${all%|}" ;;
-    *) echo "$JG_LEVEL" ;;
-  esac
+  local rest="$NL_JUSTGO_LEVELS|" key
+  key=$(nl_level_key "$JG_LEVEL")
+  while [ -n "$rest" ]; do
+    if [ "$(nl_level_key "${rest%%|*}")" = "$key" ]; then echo "${rest%|}"; return; fi
+    rest=${rest#*|}
+  done
+  echo "$JG_LEVEL"
 }
 
 go_rules() {
@@ -327,7 +341,10 @@ go_rules() {
   [ "$GO_SIZE" = 19 ] && bigger=""
   local who="a bot ranked $GO_RANK or stronger"
   [ "$GO_RANK" = "$NL_DEFAULT_GO_RANK" ] && who="$NL_GO_BOT, or any bot at least as strong ($GO_RANK)"
-  [ "$GO_WHERE" = justgo ] && who="the computer at level $JG_LEVEL$([ "$(levels_that_count)" = "$JG_LEVEL" ] || echo " or stronger")"
+  if [ "$GO_WHERE" = justgo ]; then
+    who="the computer at level $JG_LEVEL"
+    [[ $(levels_that_count) == *"|"* ]] && who="$who or stronger"
+  fi
   echo "against $who, on a ${GO_SIZE}x$GO_SIZE board$bigger, without handicap"
 }
 
@@ -401,7 +418,7 @@ do_on() { # FILE
       else bad=1; fi ;;
     esac
   done < "$1"
-  if [ "$ENABLED" = 1 ]; then
+  if [ "$ENABLED" = 1 ] && ! is_open; then
     R="Night Lock is already on. To change its settings, turn it off first."; return
   fi
   if ! nl_valid_night "$s" "$e"; then
@@ -432,10 +449,13 @@ do_on() { # FILE
   GO_WHERE=$gp
   GO_RANK=$gr; GO_SIZE=$gz; GO_SINCE=0; GO_NOTE=""
   START=$s; END=$e; METHOD=$m; WORDS=$w; HOURS=$((10#$h)); APPS=$newapps; ENABLED=1; UNLOCK_AT=0
+  is_open || OPEN_UNTIL=0
+  compute
   WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
   save_config
-  history_note "Turned on: $(apps_pretty) sleep from $START to $END; turning off takes $(unlock_price)."
-  R="Night Lock is on! 🐱🌙 Every night from $START to $END, these apps sleep: $(apps_pretty). Turning it off will take $(unlock_price)."
+  history_note "Turned on: $(apps_pretty) sleep from $START to $END. $(price_of takes) $(unlock_price)."
+  R="Night Lock is on! 🐱🌙 Every night from $START to $END, these apps sleep: $(apps_pretty). $(price_of "will take") $(unlock_price)."
+  is_open && R="$R You won at Go, so it stays open until $(nl_day_hm "$OPEN_UNTIL")."
 }
 
 do_add() { # FILE
@@ -475,6 +495,7 @@ challenge_running() { [ -f "$CH_PID" ] && kill -0 "$(cat "$CH_PID")" 2>/dev/null
 
 do_unlock() {
   if [ "$ENABLED" != 1 ]; then R="Night Lock is already off."; return; fi
+  if is_open; then R="Night Lock is already open, until $(nl_day_hm "$OPEN_UNTIL")."; return; fi
   case $METHOD in wait) start_wait; return ;; go) start_go; return ;; esac
   if challenge_running; then R="The words window is already open."; return; fi
   start_challenge
@@ -492,6 +513,13 @@ start_wait() {
 }
 
 do_keep() {
+  if is_open; then
+    OPEN_UNTIL=0; WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
+    compute
+    history_note "Closed the lock again, before its hours after the win were over."
+    R="Night Lock is closed again. 🐱🌙 The apps sleep from $START until $END."
+    return
+  fi
   if [ "$ENABLED" != 1 ] || { [ "$UNLOCK_AT" = 0 ] && [ "$GO_SINCE" = 0 ]; }; then
     R="Night Lock wasn't turning off, so nothing changed."; return
   fi
@@ -511,18 +539,18 @@ finish_wait() {
   turn_off "Turned off, after waiting $(nl_hours "$HOURS")." "The $(nl_hours "$HOURS") you waited are over."
 }
 
-# Turning off by winning at Go: only a game started after asking counts, and
+# Opening the lock by winning at Go: only a game started after asking counts, and
 # asking again doesn't start over (a game may be going on).
 start_go() {
   if [ "$GO_SINCE" = 0 ]; then
     GO_SINCE=$NOW; GO_LAST=$NOW; GO_NOTE=""
-    history_note "Asked to turn off: playing Go for it, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 )))."
+    history_note "Asked to open the lock: playing Go for it, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 )))."
   fi
   if [ "$GO_WHERE" = justgo ]; then
-    R="Game on! ⚫️⚪️🐱 Open Just Go and start a new game $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock turns off by itself, within a minute. Just Go works during the lock too."
+    R="Game on! ⚫️⚪️🐱 Open Just Go and start a new game $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock opens by itself within a minute, for $(nl_hours "$NL_GO_OPEN_HOURS"). Just Go works during the lock too."
     return
   fi
-  R="Game on! ⚫️⚪️🐱 On $NL_GO_SITE, start a new game as $GO_USER $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock turns off by itself, within a minute."
+  R="Game on! ⚫️⚪️🐱 On $NL_GO_SITE, start a new game as $GO_USER $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock opens by itself within a minute, for $(nl_hours "$NL_GO_OPEN_HOURS")."
   if ls_wanted; then R="$R During the lock, your browsers can open $NL_GO_SITE and nothing else."
   else R="$R Without Little Snitch your browsers are closed during the lock, so play before $START or after $END."; fi
 }
@@ -552,7 +580,7 @@ finish_go() {
   fi
   case $line in
     win*) line=${line#*$'\t'}; GO_NOTE=""
-      turn_off "Turned off, after beating $line at Go." "You beat $line at Go. Well played! 🎉"; return ;;
+      open_for_a_while "$line"; return ;;
     no$'\t'*) line="Your last game doesn't count: ${line#*$'\t'}."
       [ "$line" = "$GO_NOTE" ] || log "Go: $line"
       GO_NOTE=$line ;;
@@ -565,8 +593,17 @@ finish_go() {
   fi
 }
 
+# A win opens the lock for a few hours. It stays on, so tonight's start just
+# moves, with the cats' 30 and 5 minute warnings before it closes again.
+open_for_a_while() { # WHO_YOU_BEAT
+  GO_SINCE=0; OPEN_UNTIL=$(( NOW + NL_GO_OPEN_HOURS * 3600 ))
+  LS_LAST=0   # give the apps their internet back on this same pass
+  history_note "Beat $1 at Go: the lock is open until $(nl_day_hm "$OPEN_UNTIL")."
+  ui_show open "You beat $1 at Go."
+}
+
 turn_off() { # HISTORY_LINE REASON
-  ENABLED=0; UNLOCK_AT=0; GO_SINCE=0; PP_NIGHT=""; PP_UNTIL=0
+  ENABLED=0; UNLOCK_AT=0; GO_SINCE=0; OPEN_UNTIL=0; PP_NIGHT=""; PP_UNTIL=0
   LS_LAST=0   # take Little Snitch's night rules out on this same pass
   history_note "$1"
   ui_show off "$2"
@@ -738,6 +775,10 @@ It wakes up again in the morning." ;;
       msg="Night Lock is off. ☀️
 
 $text The apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
+    open) ic=cat-sun; main="Okay 🐱"
+      msg="$text Well played! 🎉
+
+Night Lock is open until $(nl_hm "$OPEN_UNTIL"). After that it closes again by itself, and the apps sleep at night as usual, from $START until $END. 🌙" ;;
     closing) ic=cat-yawn; main="Saving now 💾"; wait=$(( NL_CLOSE_WARNING + 10 ))
       if [ "$lsmode" = 1 ]; then
         msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
@@ -779,7 +820,7 @@ warnings() {
     return 0
   fi
   left=$(( EFF_E - NOW ))
-  [ "$left" -gt 0 ] || return 0
+  [ "$left" -gt 0 ] && [ "$EFF_E" -lt "$END_E" ] || return 0   # not when nothing is left of this night
   if [ "$left" -le $(( NL_WARN_LAST * 60 )) ]; then need=5
   elif [ "$left" -le $(( NL_WARN_FIRST * 60 )) ]; then need=30; fi
   [ "$need" -gt 0 ] || return 0
@@ -1042,6 +1083,7 @@ write_status() {
     printf 'method=%s\nhours=%s\nturning_off=%s\n' \
       "$METHOD" "$HOURS" "$([ "$UNLOCK_AT$GO_SINCE" = 00 ] && echo no || echo yes)"
     printf 'go_user=%s\ngo_rank=%s\ngo_size=%s\n' "$GO_USER" "$GO_RANK" "$GO_SIZE"
+    printf 'open=%s\n' "$(is_open && echo yes || echo no)"
     printf 'go_where=%s\njg_level=%s\n' "$GO_WHERE" "$JG_LEVEL"
     printf 'tonight_start=%s\npostpones_left=%s\ncan_postpone=%s\n' \
       "$(nl_hm "$EFF_E")" "$left" "$([ -z "$why" ] && echo yes || echo no)"
@@ -1052,10 +1094,12 @@ write_status() {
 
 Turn it on to put your browsers, chats and AI apps to sleep every night, so your body can follow Nature's rhythm."
   else
-    if [ "$BLOCKING" = 1 ]; then
+    if is_open; then
+      summary="You won at Go, so Night Lock is open until $(nl_day_hm "$OPEN_UNTIL"). 🎉 Then it closes again by itself: the apps sleep from $START until $END."
+    elif [ "$BLOCKING" = 1 ]; then
       summary="It's night lock time until $END. 😴 Your apps are sleeping."
     elif [ "$EFF_E" != "$START_E" ]; then
-      summary="Night Lock is on. 🌙 Tonight's lock is postponed to $(nl_hm "$EFF_E"), until $END."
+      summary="Night Lock is on. 🌙 Tonight's lock starts later, at $(nl_hm "$EFF_E"), until $END."
     else
       summary="Night Lock is on. 🌙 The apps sleep from $START until $END."
     fi
@@ -1070,11 +1114,11 @@ At night the apps close, after $(( NL_CLOSE_WARNING / 60 )) minutes to save your
 
 Sleeping apps: $(apps_pretty).
 Postpones left this week: $left of $NL_POSTPONES_PER_WEEK.
-Turning it off takes $(unlock_price)."
+$(price_of takes) $(unlock_price)."
     [ "$UNLOCK_AT" != 0 ] && summary="$summary
 ⏳ You asked to turn it off: that happens on $(nl_day_hm "$UNLOCK_AT")."
     [ "$GO_SINCE" != 0 ] && summary="$summary
-⚫️⚪️ You're playing Go to turn it off, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))).${GO_NOTE:+
+⚫️⚪️ You're playing Go to open the lock, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))).${GO_NOTE:+
 $GO_NOTE}"
   fi
   [ "$facts$summary" = "$LAST_STATUS" ] && [ -f "$NL_PUB/status" ] && return 0

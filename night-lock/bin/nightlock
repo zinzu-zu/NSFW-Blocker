@@ -19,7 +19,8 @@
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
 #   nightlock unlock                 turn the lock off: opens the words window, or starts the wait or the Go game
-#   nightlock keep                   cancel the wait or the Go game, so the lock stays on
+#   nightlock keep                   cancel the wait or the Go game, so the lock stays on;
+#                                    after a win at Go, close the lock again before its hours are over
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=bin/nightlock-lib.sh
@@ -67,6 +68,7 @@ case $cmd in
       words) say "${v:-$NL_DEFAULT_WORDS}" ;;
       method) say "${v:-$NL_DEFAULT_METHOD}" ;;
       hours) say "${v:-$NL_DEFAULT_HOURS}" ;;
+      go_open_hours) say "$NL_GO_OPEN_HOURS" ;;
       go_where) say "${v:-$NL_DEFAULT_GO_WHERE}" ;;
       jg_level) say "${v:-$NL_DEFAULT_JUSTGO_LEVEL}" ;;
       jg_size) # the board suggested for Just Go: the last one, if you played there
