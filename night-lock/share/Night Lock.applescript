@@ -50,11 +50,11 @@ on run
 		else if method is "wait" then
 			catWindow(tryCli("unlock"), {"OK"})
 		else if method is "go" then
-			if runCli("get go_where") is "justgo" then
-				if catWindow(tryCli("unlock"), {"Close", "Open Just Go"}) is "Open Just Go" then open location runCli("get just_go_page")
-			else
-				if catWindow(tryCli("unlock"), {"Close", "Open the bot's page"}) is "Open the bot's page" then open location runCli("get go_bot_page")
-			end if
+			set theButtons to {"Close", "Open Just Go"}
+			if runCli("get go_user") is not "" then set end of theButtons to "Open the bot's page"
+			set pressed to catWindow(tryCli("unlock"), theButtons)
+			if pressed is "Open Just Go" then open location runCli("get just_go_page")
+			if pressed is "Open the bot's page" then open location runCli("get go_bot_page")
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -210,42 +210,34 @@ on askBoard(usual)
 	return pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, usual)
 end askBoard
 
+-- One lock opens with a win on online-go.com or in Just Go, so ask about both.
 on askGo()
-	set theSite to "online-go.com"
-	set theGame to "Just Go"
-	set usual to theSite
-	if runCli("get go_where") is "justgo" then set usual to theGame
-	repeat
-		set place to pickOne("Where do you want to play for it?" & return & return & "online-go.com: against " & runCli("get go_bot") & ". The site keeps the result, so it's the harder one to cheat." & return & return & "Just Go: the Steam game on this Mac, against a level you choose. Works without internet.", {theSite, theGame}, usual)
-		if place is theSite then return askOnlineGo()
-		set answer to tryCli("just-go-levels")
-		if answer starts with "Levels: " then return askJustGo(splitText(text 9 thru -1 of answer, "|"))
-		catWindow(answer, {"OK"})
-	end repeat
+	set playerName to askPlayer()
+	set board to askBoard(runCli("get go_size"))
+	set levels to paragraphs of runCli("just-go-choices")
+	set level to pickOne("In Just Go, which level must you beat, at least?" & return & return & "Stronger levels count too.", levels, runCli("get jg_level"))
+	return "go::" & board & ":" & level & ":" & playerName
 end askGo
 
-on askJustGo(levels)
-	set usual to runCli("get jg_level")
-	if levels does not contain usual then set usual to item 1 of levels
-	set level to pickOne("Which level of the computer must you beat, at least?" & return & return & "Stronger levels count too. These are the levels you've played. For another one, finish a game against it first (resigning is fine).", levels, usual)
-	return "justgo:" & askBoard(runCli("get jg_size")) & ":" & level
-end askJustGo
-
-on askOnlineGo()
+-- Your name on online-go.com, or empty to play only in Just Go.
+on askPlayer()
 	set playerName to runCli("get go_user")
 	repeat
 		activate
-		set playerName to text returned of (display dialog "What is your player name on online-go.com?" & return & return & "Night Lock looks at this player's games to see that you won. No password needed. If you don't have an account yet, make one there first." with title "Night Lock" default answer playerName buttons {"Cancel", "Next"} default button 2 cancel button 1)
-		set answer to tryCli("check-player " & quoted form of playerName)
-		if answer starts with "Found " then exit repeat
+		set playerName to text returned of (display dialog "A win on online-go.com or in Just Go opens the lock, whichever you play." & return & return & "What is your player name on online-go.com? Night Lock looks at this player's games to see that you won. No password needed. Leave it empty to play only in Just Go." with title "Night Lock" default answer playerName buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		if playerName is "" then
+			set answer to tryCli("just-go-levels")
+			if answer starts with "Levels: " then return ""
+		else
+			set answer to tryCli("check-player " & quoted form of playerName)
+			if answer starts with "Found " then return playerName
+		end if
 		catWindow(answer, {"OK"})
 	end repeat
-	return "go::" & askBoard(runCli("get go_size")) & ":" & playerName
-end askOnlineGo
+end askPlayer
 
 -- How turning the lock off will work. Returns what the helper's "on" takes:
--- "30" for words to type, "24h" for hours to wait, "go::13:NAME" or
--- "justgo:13:LEVEL" for a win at Go.
+-- "30" for words to type, "24h" for hours to wait, "go::9:Amateur:NAME" for a win at Go.
 on askTurningOff()
 	set typeIt to "Type words"
 	set waitIt to "Wait some hours"
@@ -276,11 +268,11 @@ on turnOn()
 	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
 	set offRule to askTurningOff()
 	set priceStart to "To turn it off, you'll have to "
-	if offRule starts with "go:" or offRule starts with "justgo:" then set priceStart to "To open it for " & hoursText(runCli("get go_open_hours")) & ", you'll have to "
+	if offRule starts with "go:" then set priceStart to "To open it for " & hoursText(runCli("get go_open_hours")) & ", you'll have to "
 	if offRule starts with "go:" then
-		set price to "win a game of Go against " & runCli("get go_bot") & " on online-go.com, without handicap"
-	else if offRule starts with "justgo:" then
-		set price to "win a game of Go in Just Go against " & (item 3 of splitText(offRule, ":")) & " or stronger, without handicap"
+		set price to "win a game of Go without handicap, "
+		if offRule does not end with ":" then set price to price & "against " & runCli("get go_bot") & " on online-go.com or "
+		set price to price & "against " & (item 4 of splitText(offRule, ":")) & " or stronger in Just Go"
 	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else

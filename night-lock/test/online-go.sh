@@ -12,12 +12,12 @@ at "2027-01-22 12:00"; pass
 check "an empty player name is refused" 'cli check-player "" | grep -q "look like"'
 check "finds the player" 'cli check-player me | grep -q "Found Me on"'
 check "an unknown player is refused" 'cli check-player other | grep -q "no player called"'
-for o in go::11:me go:99k:13:me go:15k:11:me go:15k:13:other go:x:13:me; do
+for o in go::11:Amateur:me go:99k:13:Amateur:me go:15k:11:Amateur:me go:15k:13:Amateur:other go:x:13:Amateur:me; do
   cli on 21:30 06:30 "$o" Telegram > /dev/null; check "refuses $o" '[ "$(status enabled)" = 0 ]'
 done
-player 5 Me bot; out=$(cli on 21:30 06:30 go:15k:13:me Telegram)
+player 5 Me bot; out=$(cli on 21:30 06:30 go:15k:13:Amateur:me Telegram)
 check "a bot's name is refused" 'grep -q "is a bot" <<< "$out" && [ "$(status enabled)" = 0 ]'
-player 77 Me ""; game "2027-01-22 11:59"; cli on 21:30 06:30 go:15k:13:me Telegram Safari > /dev/null
+player 77 Me ""; game "2027-01-22 11:59"; cli on 21:30 06:30 go:15k:13:Amateur:me Telegram Safari > /dev/null
 check "turns on with Go" '[ "$(status enabled)" = 1 ] && [ "$(status method)" = go ] && grep -q "winning a game of Go on online-go.com as Me" "$PUB/summary.txt"'
 check "the usual bot is amybot-beginner" '[ "$(bash bin/nightlock get go_bot)" = amybot-beginner ]'
 at "2027-01-22 12:01"; pass
@@ -28,7 +28,7 @@ at "2027-01-22 21:30"; pass
 check "locked at 21:30" is_locked
 check "but the browser reaches online-go.com" 'reaches Safari online-go.com && reaches Safari cdn.online-go.com'
 more_games "2027-01-22 21:50" "${LOST[@]}"; at "2027-01-22 21:51"; pass
-check "a loss keeps the lock, and it says so" 'is_locked && grep -q "Your last game doesn.t count: TestBot won that one" "$PUB/summary.txt"'
+check "a loss keeps the lock, and it says so" 'is_locked && grep -q "On online-go.com, your last game doesn.t count: TestBot won that one" "$PUB/summary.txt"'
 clear_fakes; more_games "2027-01-22 22:20"; at "2027-01-22 22:20:40"; pass
 check "a win opens the lock, with the internet back" is_open
 check "a cat congratulates you, and says until when" 'dialogs | grep -q "You beat TestBot (15k, 13x13) at Go" && grep -q "Night Lock is open until 01:20" "$NIGHTLOCK_FAKE/dialogs"'
@@ -68,14 +68,14 @@ check "you can close it again sooner" 'grep -q "closed again" <<< "$out" && is_l
 at "2027-01-25 23:26"; pass; check "and that win doesn't open it again" is_locked
 out=$(cli keep); check "nothing to keep when it's closed" 'grep -q "nothing changed" <<< "$out" && is_locked'
 out=$(cli unlock)
-check "the app says what to do, and changes nothing" 'grep -q "Win a game on online-go.com as Me, against a bot ranked 15k or stronger, on a 13x13 board or bigger, without handicap" <<< "$out" && is_locked'
+check "the app says what to do, and changes nothing" 'grep -q "Win a game of Go on online-go.com as Me (against a bot ranked 15k or stronger) or in Just Go (against the computer at level Amateur or stronger), on a 13x13 board or bigger, without handicap" <<< "$out" && is_locked'
 more_games "2027-01-25 23:30" handicap=2; at "2027-01-25 23:31"; pass; out=$(cli unlock)
 check "and why your last game didn't count" 'grep -q "handicap stones against TestBot" <<< "$out" && is_locked'
 more_games "2027-01-25 23:40"; at "2027-01-25 23:41"; pass
 check "asking while it's open says until when" 'cli unlock | grep -q "already open, until Tuesday 26 January at 02:40"'
-out=$(cli on 21:30 06:30 go::9:me Telegram Safari)
+out=$(cli on 21:30 06:30 go::9:Amateur:me Telegram Safari)
 check "while open, the settings can be changed, and it stays open" '[ "$(status go_size)" = 9 ] && is_open && grep -q "stays open until" <<< "$out"'
-check "without a rank, the bot to beat is amybot-beginner" 'grep -q "against amybot-beginner, or any bot at least as strong (25k), on a 9x9 board or bigger" <<< "$out"'
+check "without a rank, the bot to beat is amybot-beginner" 'grep -q "against amybot-beginner, or any bot ranked 25k or stronger)" <<< "$out"'
 at "2027-01-26 02:40"; pass; check "closed again after the change too" is_locked
 more_games "2027-01-26 02:50" width=9 height=9 'players={"white":{"id":605979,"username":"amybot-beginner","ui_class":"bot","ranking":5}}'
 clear_fakes; printf 'Turn it off for good\t\nOkay\t\n' > "$NIGHTLOCK_FAKE/answer"; at "2027-01-26 02:51"; pass; pass
@@ -84,7 +84,7 @@ check "the button on the winning cat turns it off for good" '[ "$(status enabled
 at "2027-01-26 22:00"; pass; check "and it doesn't come back" '[ "$(status enabled)" = 0 ] && [ "$(status blocking)" = 0 ] && only_own_rules'
 
 # --- online-go.com out of reach ------------------------------------------------------------
-clear_fakes; at "2027-01-27 12:00"; cli on 21:30 06:30 go::9:me Telegram Safari > /dev/null
+clear_fakes; at "2027-01-27 12:00"; cli on 21:30 06:30 go::9:Amateur:me Telegram Safari > /dev/null
 mv "$NIGHTLOCK_FAKE/ogs-games.json" "$T/games-aside"
 for m in 30 31 32 33; do at "2027-01-27 21:$m"; pass; done
 check "the lock stays, and it says since when" 'is_locked && grep -q "Couldn.t reach online-go.com since 21:30" "$PUB/summary.txt"'
@@ -96,7 +96,7 @@ check "back again, it finds the win from meanwhile" 'is_open && ! grep -q "Could
 cli off > /dev/null
 
 # --- How often it asks -----------------------------------------------------------------------
-no_games; at "2027-01-28 12:00"; cli on 21:30 06:30 go::9:me Telegram Safari > /dev/null; pass
+no_games; at "2027-01-28 12:00"; cli on 21:30 06:30 go::9:Amateur:me Telegram Safari > /dev/null; pass
 asked() { grep -c games "$NIGHTLOCK_FAKE/ogs-calls"; }
 a=$(asked); at "2027-01-28 12:00:20"; pass; check "not more than every 30 seconds" '[ "$(asked)" = "$a" ]'
 at "2027-01-28 12:00:30"; pass; check "then again" '[ "$(asked)" = $((a + 1)) ]'
@@ -104,7 +104,7 @@ echo 500 > "$NIGHTLOCK_FAKE/idle"; at "2027-01-28 12:02"; pass; check "rarely wh
 at "2027-01-28 12:05:30"; pass; check "but it still does" '[ "$(asked)" = $((a + 2)) ]'
 at "2027-01-28 12:06:30"; pass; echo 5 > "$NIGHTLOCK_FAKE/idle"; pass; check "and at once when you're back" '[ "$(asked)" = $((a + 3)) ]'
 at "2027-01-28 11:00"; pass; check "a clock set back doesn't stop it" '[ "$(asked)" = $((a + 4)) ]'
-at "2027-01-28 11:00:05"; start_up; check "after a restart it looks at once, and the log says what it found" '[ "$(asked)" = $((a + 5)) ] && grep -q "Go: first look after starting: none" "$LOG"'
+at "2027-01-28 11:00:05"; start_up; check "after a restart it looks at once, and the log says what it found" '[ "$(asked)" = $((a + 5)) ] && grep -q "Go: first look on online-go.com: none" "$LOG"'
 
 # --- Little Snitch and the way to online-go.com ------------------------------------------------
 touch "$NIGHTLOCK_FAKE/ls-refuses-sites"; at "2027-01-28 21:30"; pass
@@ -119,10 +119,13 @@ check "the next night it tries again" 'is_locked && reaches Safari online-go.com
 game "2027-01-30 21:40" width=9 height=9; at "2027-01-30 21:41"; pass; check "and a win still opens it" is_open
 cli off > /dev/null; at "2027-01-31 12:00"
 
-# --- Updating from the version where you had to ask first ----------------------------------------
-no_games; cli on 21:30 06:30 go::9:me Telegram Safari > /dev/null
+# --- Updating from the versions where you had to ask first, and to pick one of the two ------------
+no_games; cli on 21:30 06:30 go::9:Amateur:me Telegram Safari > /dev/null
 sed -i.bak '/^go_from=/d' "$PRIV/state"; printf 'go_since=0\nls_go=0\n' >> "$PRIV/state"
+sed -i.bak '/^jg_/d' "$PRIV/config"; printf 'go_where=ogs\njg_level=\njg_me=\n' >> "$PRIV/config"
 game "2027-01-31 21:35" width=9 height=9; at "2027-01-31 21:36"; pass
 check "after the update a win counts without asking" is_open
+cli keep > /dev/null; mkdir -p "$JG"; saved "2027-01-31 21:50" Amateur Zed 2 9; at "2027-01-31 21:51"; pass
+check "and so does one in Just Go, though online-go.com was picked" 'is_open && dialogs | grep -q "You beat Amateur (Just Go, 9x9)"'
 
 finish

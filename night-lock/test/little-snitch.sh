@@ -10,7 +10,7 @@ little_snitch; running 11 Safari 12 Telegram; player 77 Me ""; no_games
 install_test() { "$SH" bin/nightlock-daemon --test-littlesnitch; }
 at "2027-02-01 12:00"; pass
 check "no word about Go when the lock doesn't need it" 'install_test | grep -q "Little Snitch works" && ! install_test | grep -q "Go"'
-cli on 21:30 06:30 go::9:me Telegram Safari > /dev/null; out=$(install_test)
+cli on 21:30 06:30 go::9:Amateur:me Telegram Safari > /dev/null; out=$(install_test)
 check "with Go, it tries the way through for real" 'grep -q "online-go.com and nothing else" <<< "$out"'
 check "and leaves nothing behind" only_own_rules
 touch "$NIGHTLOCK_FAKE/ls-loses-sites"; out=$(install_test)

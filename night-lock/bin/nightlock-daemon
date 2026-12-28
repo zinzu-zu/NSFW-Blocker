@@ -196,17 +196,16 @@ load() {
   APPS=$(nl_get "$CONFIG" apps "$NL_DEFAULT_APPS")
   METHOD=$(nl_get "$CONFIG" method "$NL_DEFAULT_METHOD")
   HOURS=$(nl_get "$CONFIG" hours "$NL_DEFAULT_HOURS")
-  GO_WHERE=$(nl_get "$CONFIG" go_where "$NL_DEFAULT_GO_WHERE")
-  JG_LEVEL=$(nl_get "$CONFIG" jg_level)      # Just Go: the level to beat, and your name in the game
-  JG_ME=$(nl_get "$CONFIG" jg_me)
-  GO_USER=$(nl_get "$CONFIG" go_user)
+  JG_LEVEL=$(nl_get "$CONFIG" jg_level)      # Just Go: the weakest level that counts, and your name in the
+  JG_ME=$(nl_get "$CONFIG" jg_me)            # game if known (it only matters when you're named after a level)
+  GO_USER=$(nl_get "$CONFIG" go_user)        # online-go.com: who you are there; empty if you don't play there
   GO_ID=$(nl_get "$CONFIG" go_id)
   GO_RANK=$(nl_get "$CONFIG" go_rank "$NL_DEFAULT_GO_RANK")
   GO_SIZE=$(nl_get "$CONFIG" go_size "$NL_DEFAULT_GO_SIZE")
   nl_rank_number "$GO_RANK" > /dev/null || GO_RANK=$NL_DEFAULT_GO_RANK
   nl_valid_go_size "$GO_SIZE" || GO_SIZE=$NL_DEFAULT_GO_SIZE
-  nl_valid_go_where "$GO_WHERE" || GO_WHERE=$NL_DEFAULT_GO_WHERE
   case $METHOD in wait) ;; go) go_ready || METHOD=words ;; *) METHOD=words ;; esac
+  nl_valid_jg_level "$JG_LEVEL" || JG_LEVEL=$NL_DEFAULT_JUSTGO_LEVEL
   nl_valid_hours "$HOURS" || HOURS=$NL_DEFAULT_HOURS
   nl_valid_night "$START" "$END" || { START=$NL_DEFAULT_START; END=$NL_DEFAULT_END; }
   [[ $WORDS =~ $NL_RE_NUMBER ]] || WORDS=$NL_DEFAULT_WORDS
@@ -217,9 +216,12 @@ load() {
   [[ $OPEN_UNTIL =~ ^[0-9]+$ ]] || OPEN_UNTIL=0
   GO_FROM=$(nl_get "$STATE" go_from 0)       # only games that ended from then on can open the lock
   [[ $GO_FROM =~ ^[0-9]+$ ]] || GO_FROM=0
-  GO_LAST=$(nl_get "$STATE" go_last 0)       # the last look for a win, and what it found to tell you
-  [[ $GO_LAST =~ ^[0-9]+$ ]] || GO_LAST=0
+  GO_LAST=$(nl_get "$STATE" go_last 0)       # online-go.com: the last look for a win, and what it
+  [[ $GO_LAST =~ ^[0-9]+$ ]] || GO_LAST=0    # found to tell you
   GO_NOTE=$(nl_get "$STATE" go_note)
+  JG_LAST=$(nl_get "$STATE" jg_last 0)       # the same for Just Go
+  [[ $JG_LAST =~ ^[0-9]+$ ]] || JG_LAST=0
+  JG_NOTE=$(nl_get "$STATE" jg_note)
   LS_SITE=$(nl_get "$STATE" ls_site)         # 1: the last night rules let online-go.com through, 0: they don't
   PP_NIGHT=$(nl_get "$STATE" postpone_night)
   PP_UNTIL=$(nl_get "$STATE" postpone_until 0)
@@ -242,15 +244,16 @@ load() {
   [[ $PP_UNTIL =~ ^[0-9]+$ ]] || PP_UNTIL=0
 }
 
-# Whether the settings name someone to beat.
-go_ready() {
-  if [ "$GO_WHERE" = justgo ]; then [ -n "$JG_LEVEL" ] && [ -n "$JG_ME" ]; else [[ $GO_ID =~ ^[0-9]+$ ]]; fi
-}
+# Whether the settings name someone to beat (they always do, unless the file is damaged).
+go_ready() { on_ogs || [ -n "$JG_LEVEL" ]; }
+
+# Whether you gave a player name for online-go.com. Just Go counts either way.
+on_ogs() { [[ $GO_ID =~ ^[0-9]+$ ]]; }
 
 save_config() {
-  printf 'start=%s\nend=%s\nmethod=%s\nwords=%s\nhours=%s\napps=%s\ngo_user=%s\ngo_id=%s\ngo_rank=%s\ngo_size=%s\ngo_where=%s\njg_level=%s\njg_me=%s\n' \
+  printf 'start=%s\nend=%s\nmethod=%s\nwords=%s\nhours=%s\napps=%s\ngo_user=%s\ngo_id=%s\ngo_rank=%s\ngo_size=%s\njg_level=%s\njg_me=%s\n' \
     "$START" "$END" "$METHOD" "$WORDS" "$HOURS" "$APPS" "$GO_USER" "$GO_ID" "$GO_RANK" "$GO_SIZE" \
-    "$GO_WHERE" "$JG_LEVEL" "$JG_ME" \
+    "$JG_LEVEL" "$JG_ME" \
     | nl_write "$CONFIG" 600
 }
 
@@ -264,6 +267,7 @@ save_state() {
     printf 'warn_target=%s\nwarn_level=%s\nnight_target=%s\nlast_note=%s\nterms=%s\n' \
       "$WARN_TARGET" "$WARN_LEVEL" "$NIGHT_TARGET" "$LAST_NOTE" "$TERMS"
     printf 'open_until=%s\ngo_from=%s\ngo_last=%s\ngo_note=%s\n' "$OPEN_UNTIL" "$GO_FROM" "$GO_LAST" "$GO_NOTE"
+    printf 'jg_last=%s\njg_note=%s\n' "$JG_LAST" "$JG_NOTE"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
     printf 'ls_on=%s\nls_site=%s\nls_failed=%s\nls_last=%s\nrestart=%s\nclose_warned=%s\n' \
       "$LS_ON" "$LS_SITE" "$LS_FAILED" "$LS_LAST" "$PRE" "$CW"
@@ -336,33 +340,19 @@ price_of() {
 unlock_price() {
   case $METHOD in
     wait) echo "waiting $(nl_hours "$HOURS")" ;;
-    go) if [ "$GO_WHERE" = justgo ]; then echo "winning a game of Go in Just Go as $JG_ME ($(go_rules))"; return; fi
-      echo "winning a game of Go on $NL_GO_SITE as $GO_USER ($(go_rules))" ;;
+    go) echo "winning $(winning_game)" ;;
     *) echo "typing $WORDS random words" ;;
   esac
 }
 
-# The chosen level of Just Go and the stronger ones: A|B|C.
-levels_that_count() {
-  local rest="$NL_JUSTGO_LEVELS|" key
-  key=$(nl_level_key "$JG_LEVEL")
-  while [ -n "$rest" ]; do
-    if [ "$(nl_level_key "${rest%%|*}")" = "$key" ]; then echo "${rest%|}"; return; fi
-    rest=${rest#*|}
-  done
-  echo "$JG_LEVEL"
-}
-
-go_rules() {
-  local bigger=" or bigger"
+# The game that opens the lock, for the end of the sentence.
+winning_game() {
+  local ogs="" bot="a bot ranked $GO_RANK or stronger" level="$JG_LEVEL" bigger=" or bigger"
+  [ "$GO_RANK" = "$NL_DEFAULT_GO_RANK" ] && bot="$NL_GO_BOT, or any bot ranked $GO_RANK or stronger"
+  [[ $(nl_levels_from "$JG_LEVEL") == *"|"* ]] && level="$level or stronger"
   [ "$GO_SIZE" = 19 ] && bigger=""
-  local who="a bot ranked $GO_RANK or stronger"
-  [ "$GO_RANK" = "$NL_DEFAULT_GO_RANK" ] && who="$NL_GO_BOT, or any bot at least as strong ($GO_RANK)"
-  if [ "$GO_WHERE" = justgo ]; then
-    who="the computer at level $JG_LEVEL"
-    [[ $(levels_that_count) == *"|"* ]] && who="$who or stronger"
-  fi
-  echo "against $who, on a ${GO_SIZE}x$GO_SIZE board$bigger, without handicap"
+  on_ogs && ogs="on $NL_GO_SITE as $GO_USER (against $bot) or "
+  echo "a game of Go ${ogs}in Just Go (against the computer at level $level), on a ${GO_SIZE}x$GO_SIZE board$bigger, without handicap"
 }
 
 # Looks a player up on online-go.com. Sets FOUND_ID and FOUND_NAME, or R to why not.
@@ -432,9 +422,9 @@ find_levels() {
 do_just_go_levels() { find_levels && R="Levels: $FOUND_LEVELS"; }
 
 do_on() { # FILE
-  local s e m w h gp gl gu gr gz line a newapps="" bad=""
+  local s e m w h gl gu gr gz jm line a newapps="" bad=""
   gu=$(nl_get "$1" go_user "$GO_USER"); gr=$(nl_get "$1" go_rank "$GO_RANK"); gz=$(nl_get "$1" go_size "$GO_SIZE")
-  gp=$(nl_get "$1" go_where "$GO_WHERE"); gl=$(nl_get "$1" jg_level "$JG_LEVEL")
+  gl=$(nl_get "$1" jg_level "$JG_LEVEL")
   m=$(nl_get "$1" method "$METHOD"); h=$(nl_get "$1" hours "$HOURS")
   s=$(nl_get "$1" start "$START"); e=$(nl_get "$1" end "$END"); w=$(nl_get "$1" words "$WORDS")
   while IFS= read -r line || [ -n "$line" ]; do
@@ -461,20 +451,15 @@ do_on() { # FILE
   if [ -n "$bad" ] || [ -z "$newapps" ]; then R="Pick at least one app, with a plain name."; return; fi
   if ! nl_rank_number "$gr" > /dev/null; then R="The bot's rank must be like 15k or 2d, from 30k to 9d."; return; fi
   if ! nl_valid_go_size "$gz"; then R="The board must be 9, 13 or 19."; return; fi
-  if ! nl_valid_go_where "$gp"; then R="Go is played on $NL_GO_SITE or in Just Go; pick one of those."; return; fi
-  if [ "$m" = go ] && [ "$gp" = justgo ]; then
-    find_levels || return
-    case $gl in ''|*'|'*) gl="?" ;; esac
-    case "|$FOUND_LEVELS|" in *"|$gl|"*) ;; *)
-      R="You haven't finished a game against that level in Just Go yet. Finish one (resigning is fine), or pick one of these: $(printf '%s' "$FOUND_LEVELS" | sed 's/|/, /g')."; return ;;
-    esac
-    JG_LEVEL=$gl; JG_ME=$FOUND_NAME
-  elif [ "$m" = go ]; then
-    find_player "$gu" || return
-    GO_USER=$FOUND_NAME; GO_ID=$FOUND_ID
+  if ! nl_valid_jg_level "$gl"; then R="Just Go's level must be one of these: $(nl_levels_from "$NL_DEFAULT_JUSTGO_LEVEL" | sed 's/|/, /g')."; return; fi
+  if [ "$m" = go ]; then
+    # Without a player name only Just Go is left, so it must be there.
+    find_levels || [ -n "$gu" ] || return
+    jm=$FOUND_NAME; FOUND_NAME=""; FOUND_ID=""
+    if [ -n "$gu" ]; then find_player "$gu" || return; fi
+    JG_ME=$jm; GO_USER=$FOUND_NAME; GO_ID=$FOUND_ID
   fi
-  GO_WHERE=$gp
-  GO_RANK=$gr; GO_SIZE=$gz; GO_LAST=0; GO_NOTE=""
+  GO_RANK=$gr; GO_SIZE=$gz; JG_LEVEL=$gl; GO_LAST=0; GO_NOTE=""; JG_LAST=0; JG_NOTE=""
   is_open || { OPEN_UNTIL=0; GO_FROM=$NOW; }   # earlier games don't count
   START=$s; END=$e; METHOD=$m; WORDS=$w; HOURS=$((10#$h)); APPS=$newapps; ENABLED=1; UNLOCK_AT=0
   compute
@@ -575,17 +560,17 @@ finish_wait() {
 
 # What the app says when you want to open the lock this way.
 go_help() {
-  local where="on $NL_GO_SITE as $GO_USER" more
-  if [ "$GO_WHERE" = justgo ]; then
-    where="in Just Go"; more="Just Go works during the lock too."
+  local more
+  if ! on_ogs; then
+    more=""
   elif ! ls_wanted; then
-    more="Without Little Snitch your browsers are closed during the lock, so play before $START, after $END or on another device."
+    more=" Without Little Snitch your browsers are closed during the lock, so play on $NL_GO_SITE before $START, after $END or on another device."
   elif [ "$LS_SITE" = 0 ] || [ "$(cat "$LSDIR/site-test" 2>/dev/null)" = blocked ]; then
-    more="During the lock Little Snitch blocks $NL_GO_SITE too, so play before $START or on another device."
+    more=" During the lock Little Snitch blocks $NL_GO_SITE too, so play there before $START or on another device."
   else
-    more="During the lock, your browsers can open $NL_GO_SITE and nothing else."
+    more=" During the lock, your browsers can open $NL_GO_SITE and nothing else."
   fi
-  R="Game on! ⚫️⚪️🐱 Win a game $where, $(go_rules). Within a minute the lock opens by itself, until $(nl_hours "$NL_GO_OPEN_HOURS") after the game. $more${GO_NOTE:+ $GO_NOTE}"
+  R="Game on! ⚫️⚪️🐱 Win $(winning_game). Within a minute the lock opens by itself, until $(nl_hours "$NL_GO_OPEN_HOURS") after the game. Just Go works during the lock too.$more${GO_NOTE:+ $GO_NOTE}${JG_NOTE:+ $JG_NOTE}"
 }
 
 # Each prints go-check.js's answer about the games that ended at or after SINCE.
@@ -596,37 +581,54 @@ ogs_win() { # SINCE
 }
 
 just_go_win() { # SINCE
-  just_go_files "$1" || return 1
+  just_go_files "$1"
+  case $? in
+    1) on_ogs || return 1; echo none; return ;;   # it isn't there; fine when you play on online-go.com
+    2) return 1 ;;
+  esac
   [ "${#JG_FILES[@]}" -gt 0 ] || { echo none; return; }
-  go_js justgo-win "$JG_ME" "$NL_JUSTGO_LEVELS" "$(levels_that_count)" "$GO_SIZE" "${JG_FILES[@]}" 2> "$GO_ERROR"
+  go_js justgo-win "$JG_ME" "$NL_JUSTGO_LEVELS" "$(nl_levels_from "$JG_LEVEL")" "$GO_SIZE" "${JG_FILES[@]}" 2> "$GO_ERROR"
 }
 
+# Just Go first, since online-go.com may keep us waiting.
 look_for_a_win() {
-  local since line
   if [ "$ENABLED" != 1 ] || [ "$METHOD" != go ]; then return 0; fi
-  if [ -n "$FIRST" ] || [ "$GO_LAST" -gt "$NOW" ]; then GO_LAST=0; fi   # just started, or the clock was set back
-  [ $(( NOW - GO_LAST )) -ge "$NL_GO_CHECK_SECONDS" ] || return 0
-  if [ "$GO_WHERE" = ogs ] && [ $(( NOW - GO_LAST )) -lt "$NL_GO_AWAY_SECONDS" ] && ! user_active; then return 0; fi
-  GO_LAST=$NOW
+  # Look at once when just started, or when the clock was set back.
+  if [ -n "$FIRST" ] || [ "$GO_LAST" -gt "$NOW" ] || [ "$JG_LAST" -gt "$NOW" ]; then GO_LAST=0; JG_LAST=0; fi
+  if [ $(( NOW - JG_LAST )) -ge "$NL_GO_CHECK_SECONDS" ]; then
+    JG_LAST=$NOW; NOTE=$JG_NOTE
+    look_at "in Just Go" "Couldn't read Just Go's saved games" just_go_win
+    JG_NOTE=$NOTE
+  fi
+  on_ogs && [ $(( NOW - GO_LAST )) -ge "$NL_GO_CHECK_SECONDS" ] || return 0
+  if [ $(( NOW - GO_LAST )) -lt "$NL_GO_AWAY_SECONDS" ] && ! user_active; then return 0; fi
+  GO_LAST=$NOW; NOTE=$GO_NOTE
+  look_at "on $NL_GO_SITE" "Couldn't reach $NL_GO_SITE" ogs_win
+  GO_NOTE=$NOTE
+}
+
+# Opens the lock if COMMAND finds a win. Else NOTE says why your last game there
+# doesn't count, or since when nobody can tell.
+look_at() { # WHERE PROBLEM COMMAND
+  local since line
   since=$(( NOW - NL_GO_OPEN_HOURS * 3600 + 1 ))
   [ "$GO_FROM" -gt "$since" ] && since=$GO_FROM
   : > "$GO_ERROR"
-  if [ "$GO_WHERE" = justgo ]; then line=$(just_go_win "$since") || line="Couldn't read Just Go's saved games"
-  else line=$(ogs_win "$since") || line="Couldn't reach $NL_GO_SITE"; fi
-  [ -n "$FIRST" ] && log "Go: first look after starting: ${line//$'\t'/ }"
+  line=$("$3" "$since") || line=$2
+  [ -n "$FIRST" ] && log "Go: first look $1: ${line//$'\t'/ }"
   case $line in
-    win$'\t'*) line=${line#*$'\t'}; GO_NOTE=""
+    win$'\t'*) line=${line#*$'\t'}; NOTE=""
       open_for_a_while "${line%%$'\t'*}" "${line#*$'\t'}" ;;
-    no$'\t'*) go_note "Your last game doesn't count: ${line#*$'\t'}." ;;
-    none) GO_NOTE="" ;;
-    *) case $GO_NOTE in "$line since "*) ;; *) go_note "$line since $(nl_hm "$NOW"); still trying." ;; esac ;;
+    no$'\t'*) go_note "$(nl_capital "$1"), your last game doesn't count: ${line#*$'\t'}." ;;
+    none) NOTE="" ;;
+    *) case $NOTE in "$line since "*) ;; *) go_note "$line since $(nl_hm "$NOW"); still trying." ;; esac ;;
   esac
 }
 
 go_note() { # TEXT: what the app says about your last game, or why nobody can tell
   local why
-  [ "$1" = "$GO_NOTE" ] && return
-  GO_NOTE=$1; why=$(head -n 1 "$GO_ERROR" 2>/dev/null)
+  [ "$1" = "$NOTE" ] && return
+  NOTE=$1; why=$(head -n 1 "$GO_ERROR" 2>/dev/null)
   log "Go: $1${why:+ ($why)}"
 }
 
@@ -640,7 +642,7 @@ open_for_a_while() { # WHEN_THE_GAME_ENDED WHO_YOU_BEAT
 }
 
 turn_off() { # HISTORY_LINE REASON
-  ENABLED=0; UNLOCK_AT=0; OPEN_UNTIL=0; GO_NOTE=""; PP_NIGHT=""; PP_UNTIL=0
+  ENABLED=0; UNLOCK_AT=0; OPEN_UNTIL=0; GO_NOTE=""; JG_NOTE=""; PP_NIGHT=""; PP_UNTIL=0
   LS_LAST=0   # take Little Snitch's night rules out on this same pass
   history_note "$1"
   ui_show off "$2"
@@ -964,8 +966,8 @@ ls_put() { # SITE ALSO PROGRAM...
   return 1
 }
 
-# On online-go.com, that is: Just Go isn't one of the blocked apps and needs no internet.
-go_site_wanted() { [ "$METHOD$GO_WHERE" = googs ]; }
+# Just Go isn't one of the blocked apps and needs no internet, so it needs no way through.
+go_site_wanted() { [ "$METHOD" = go ] && on_ogs; }
 
 ls_remove() {
   local n
@@ -1197,7 +1199,7 @@ write_status() {
       "$METHOD" "$HOURS" "$([ "$UNLOCK_AT" = 0 ] && echo no || echo yes)"
     printf 'go_user=%s\ngo_rank=%s\ngo_size=%s\n' "$GO_USER" "$GO_RANK" "$GO_SIZE"
     printf 'open=%s\n' "$(is_open && echo yes || echo no)"
-    printf 'go_where=%s\njg_level=%s\n' "$GO_WHERE" "$JG_LEVEL"
+    printf 'jg_level=%s\n' "$JG_LEVEL"
     printf 'tonight_start=%s\npostpones_left=%s\ncan_postpone=%s\n' \
       "$(nl_hm "$EFF_E")" "$left" "$([ -z "$why" ] && echo yes || echo no)"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
@@ -1231,7 +1233,8 @@ $(price_of takes) $(unlock_price)."
     [ "$UNLOCK_AT" != 0 ] && summary="$summary
 ⏳ You asked to turn it off: that happens on $(nl_day_hm "$UNLOCK_AT")."
     [ "$METHOD" = go ] && ! is_open && summary="$summary Night Lock notices a win by itself.${GO_NOTE:+
-⚫️⚪️ $GO_NOTE}"
+⚫️⚪️ $GO_NOTE}${JG_NOTE:+
+⚫️⚪️ $JG_NOTE}"
   fi
   [ "$facts$summary" = "$LAST_STATUS" ] && [ -f "$NL_PUB/status" ] && return 0
   printf '%s\n' "$summary" | nl_write "$NL_PUB/summary.txt" 644

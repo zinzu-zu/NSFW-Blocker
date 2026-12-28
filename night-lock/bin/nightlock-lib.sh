@@ -14,11 +14,10 @@ NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them), wai
 NL_DEFAULT_HOURS=24             # hours to wait, when turning off works by waiting
 NL_MIN_HOURS=1
 NL_MAX_HOURS=168                # a week
-NL_DEFAULT_GO_WHERE=ogs         # where you play for it: ogs (online-go.com) or justgo (Just Go, from Steam)
 NL_GO_BOT="amybot-beginner"     # the bot to beat when turning off takes winning at Go (owner's choice)
 NL_GO_BOT_PAGE="https://online-go.com/player/605979/"
 NL_DEFAULT_GO_RANK=25k          # that bot's rank. Bots at least this strong count too, in case it's away
-NL_DEFAULT_GO_SIZE=13           # the smallest board that counts: 9, 13 or 19
+NL_DEFAULT_GO_SIZE=9            # the smallest board that counts, on online-go.com and in Just Go: 9, 13 or 19
 NL_GO_OPEN_HOURS=3              # a win opens the lock until this long after the game; then it closes again
 NL_GO_LONGEST_HOURS=12          # a game on online-go.com that took longer doesn't count, so an almost-won one can't be kept for later
 NL_GO_CHECK_SECONDS=30          # how often Night Lock looks for a win
@@ -27,11 +26,10 @@ NL_GO_TIMEOUT=8                 # longest one question to online-go.com may take
 NL_GO_SITE=online-go.com
 NL_OTHER_SITE=www.apple.com     # the install test checks that the night rules block this one
 NL_JUSTGO_GAMES="Library/Application Support/com.Studio-Amateur.JustGo/RecentGames"   # in your home folder
-NL_DEFAULT_JUSTGO_LEVEL=Amateur # the weakest level that counts, and the smallest board (owner's choice)
-NL_DEFAULT_JUSTGO_SIZE=9
+NL_DEFAULT_JUSTGO_LEVEL=Amateur # the weakest level that counts, unless you pick a stronger one (owner's choice)
 # Just Go's levels, weakest first: from Amateur (10k) up to Legend (9p), as the owner
 # read them in the game. Levels after the chosen one count too; a level missing here
-# counts only when it's the chosen one itself. Capitals, spaces and hyphens don't matter.
+# never counts. Capitals, spaces and hyphens don't matter.
 NL_JUSTGO_LEVELS="Beginner|Novice|Amateur|Qualified|Experienced|Proficient|Semi-pro|Expert|Master|Top player|Professional|Grand master|Legend"
 NL_JUSTGO_PAGE="steam://rungameid/1862520"   # starts Just Go
 NL_JUSTGO_MAX_BYTES=2000000     # a bigger "saved game" isn't one
@@ -112,7 +110,6 @@ nl_rank_number() { # 15k -> 15; fails on anything else
   if [ "${BASH_REMATCH[2]}" = k ]; then [ "$n" -ge 1 ] && [ "$n" -le 30 ] && echo $((30 - n))
   else [ "$n" -ge 1 ] && [ "$n" -le 9 ] && echo $((n + 29)); fi
 }
-nl_valid_go_where() { case $1 in ogs|justgo) return 0 ;; esac; return 1; }
 nl_valid_go_size() { case $1 in 9|13|19) return 0 ;; esac; return 1; }
 # A player's name: anything short on one line, minus characters that could confuse a file.
 nl_valid_player() {
@@ -122,6 +119,20 @@ nl_valid_player() {
 
 # "Semi-Pro" and "semi pro" are the same level: semipro
 nl_level_key() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d ' -'; }
+
+# LEVEL of Just Go and the stronger ones, A|B|C; fails when there's no such level.
+nl_levels_from() {
+  local rest="$NL_JUSTGO_LEVELS|" key
+  key=$(nl_level_key "$1")
+  while [ -n "$rest" ]; do
+    if [ "$(nl_level_key "${rest%%|*}")" = "$key" ]; then echo "${rest%|}"; return; fi
+    rest=${rest#*|}
+  done
+  return 1
+}
+nl_valid_jg_level() { case "|$(nl_levels_from "$NL_DEFAULT_JUSTGO_LEVEL")|" in *"|$1|"*) [ -n "$1" ] && [[ $1 != *"|"* ]] ;; *) return 1 ;; esac; }
+
+nl_capital() { printf '%s%s\n' "$(printf '%s' "$1" | cut -c1 | tr '[:lower:]' '[:upper:]')" "${1#?}"; }
 
 nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 

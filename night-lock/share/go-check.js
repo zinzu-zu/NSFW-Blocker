@@ -173,7 +173,7 @@ function justGoWhyNot(g, me, all, levels, minSize) {
   if (g.GameMode !== AGAINST_COMPUTER) return { why: g.black + " against " + g.white + " wasn't a plain game against the computer" };
   var iAmBlack = youWereBlack(g, me, all), level = iAmBlack ? g.white : g.black;
   if (iAmBlack === null || !isOneOf(level, levels))
-    return { why: "it was " + g.black + " against " + g.white + ", not " + me + " against " + levels[0] + (levels.length > 1 ? " or stronger" : "") };
+    return { why: "it was " + g.black + " against " + g.white + ", not you against " + levels[0] + (levels.length > 1 ? " or stronger" : "") };
   if (g.GameResult !== (iAmBlack ? BLACK_WON : WHITE_WON)) return { why: level + " won that one" };
   if (!(g.BoardSize >= minSize))
     return { why: "your win against " + level + " was on a " + clean(g.BoardSize) + "x" + clean(g.BoardSize) + " board, which is too small" };

@@ -13,19 +13,22 @@ at "2027-01-25 10:00"; pass
 check "Just Go not installed: says so" 'cli just-go-levels | grep -q "Couldn.t find Just Go"'
 mkdir -p "$JG"
 check "no games yet: says what to do" 'cli just-go-levels | grep -q "Finish a game against the computer"'
+cli on 21:30 06:30 go::9:Amateur: Telegram > /dev/null
+check "no player name and no games: refused, because nothing could open the lock" '[ "$(status enabled)" = 0 ]'
 touch "$NIGHTLOCK_FAKE/keeps-out"
 check "macOS keeping Night Lock out: says so" 'cli just-go-levels | grep -q "doesn.t let Night Lock read"'
 mv "$NIGHTLOCK_FAKE/keeps-out" "$T/"
 saved "2027-01-20 10:00" Zed Novice 2 9
 check "one game is enough" '[ "$(cli just-go-levels)" = "Levels: Novice" ]'
 saved "2027-01-20 11:00" Amateur Zed 1 9
-for o in justgo:13:Legend justgo:11:Novice justgo:13: "justgo:13:Amateur|Novice" justgo:13:Zed; do
+for o in go::13:Novice: go::11:Amateur: "go::13:Amateur|Legend:" go::13:Zed: justgo:13:Amateur; do
   cli on 21:30 06:30 "$o" Telegram > /dev/null; check "refuses $o" '[ "$(status enabled)" = 0 ]'
 done
-check "Just Go starts from Amateur on 9x9" '[ "$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get jg_level)$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get jg_size)" = Amateur9 ]'
+check "it suggests Amateur on 9x9" '[ "$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get jg_level)$(NIGHTLOCK_ROOT=/nowhere bash bin/nightlock get go_size)" = Amateur9 ]'
+check "and offers the levels from Amateur up to Legend" '[ "$(bash bin/nightlock just-go-choices | sed -n "1p;\$p" | tr "\n" ,)" = Amateur,Legend, ] && [ "$(bash bin/nightlock just-go-choices | wc -l)" -eq 11 ]'
 saved "2027-01-25 09:59" Zed Amateur 1 13
-out=$(cli on 21:30 06:30 justgo:13:Amateur Telegram Safari)
-check "turns on with Just Go" '[ "$(status enabled)" = 1 ] && [ "$(status go_where)" = justgo ] && grep -q "in Just Go as Zed (against the computer at level Amateur or stronger, on a 13x13 board or bigger, without handicap)" <<< "$out"'
+out=$(cli on 21:30 06:30 go::13:Amateur: Telegram Safari)
+check "turns on with only Just Go, without a player name" '[ "$(status enabled)" = 1 ] && grep -q "winning a game of Go in Just Go (against the computer at level Amateur or stronger), on a 13x13 board or bigger, without handicap" <<< "$out" && ! grep -q online-go <<< "$out"'
 at "2027-01-25 10:01"; pass
 check "a win from before turning it on doesn't count" '[ "$(status open)" = no ]'
 
@@ -42,9 +45,9 @@ nope "a loss doesn't count" "Amateur won that one" Zed Amateur 2 13
 nope "a loss as white doesn't count" "Amateur won that one" Amateur Zed 1 13
 nope "a small board doesn't count" "9x9 board, which is too small" Zed Amateur 1 9
 nope "handicap stones don't count" "handicap stones" Zed Amateur 1 13 2
-nope "a weaker level doesn't count" "not Zed against Amateur" Zed Novice 1 13
-nope "a level it doesn't know doesn't count" "not Zed against Amateur" Zed Mystery 1 13
-nope "beating a weaker level under a level's name doesn't count" "not Zed against Amateur" Amateur Beginner 1 13
+nope "a weaker level doesn't count" "not you against Amateur" Zed Novice 1 13
+nope "a level it doesn't know doesn't count" "not you against Amateur" Zed Mystery 1 13
+nope "beating a weaker level under a level's name doesn't count" "not you against Amateur" Amateur Beginner 1 13
 echo '{"half' > "$JG/match_$(date -d "2027-01-25 21:$m" +%s).sav"; at "2027-01-25 21:$((m + 1))"; pass
 check "a broken file changes nothing" is_locked
 saved "2027-01-25 23:50" Zed Amateur 1 13; at "2027-01-25 21:50"; pass
@@ -68,7 +71,7 @@ check "while open, one click turns it off for good" '[ "$(status enabled)" = 0 ]
 
 # --- Without Little Snitch: the apps close, and get their warning again after a win ------------
 mv "$NIGHTLOCK_FAKE/littlesnitch" "$T/"; clear_fakes
-at "2027-01-27 12:00"; cli on 21:30 06:30 justgo:9:Amateur Telegram Safari > /dev/null
+at "2027-01-27 12:00"; cli on 21:30 06:30 go::9:Amateur: Telegram Safari > /dev/null
 at "2027-01-27 21:30"; pass; at "2027-01-27 21:33"; pass
 check "without Little Snitch the apps close" 'grep -q "kill -TERM 11" "$NIGHTLOCK_FAKE/kills" && grep -q "kill -TERM 12" "$NIGHTLOCK_FAKE/kills"'
 running; saved "2027-01-27 21:50" Zed Amateur 1 9; at "2027-01-27 21:51"; pass
