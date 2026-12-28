@@ -6,8 +6,10 @@
 //   osascript -l JavaScript ls-rules.js remove IN OUT        take Night Lock's rules out again
 //   osascript -l JavaScript ls-rules.js count IN             how many Night Lock rules are in IN
 //   osascript -l JavaScript ls-rules.js denies IN            how many of those deny something
+//   osascript -l JavaScript ls-rules.js whole IN SITE        "yes" when they deny something and
+//     let through nothing but SITE (empty: nothing at all), else one of them that's wrong
 //   osascript -l JavaScript ls-rules.js describe IN          the backup's shape, for the log
-//   test-add, test-remove, test-count                       the same, for the install test
+//   test-add, test-remove, test-count, test-whole           the same, for the install test
 // The tests run the same file with node. Night Lock's rules are the ones whose
 // notes say NOTE; nothing else in the backup is changed.
 
@@ -63,9 +65,23 @@ function allowSite(program, site) {
            priority: "high", notes: NOTE };
 }
 
+// Little Snitch may write one site as text or as a list of one.
+function letsOnly(rule, site) {
+  var sites = [].concat(rule["remote-domains"] || []);
+  return !("remote" in rule) && sites.length === 1 && sites[0] === site;
+}
+
+function whole(rules, site) {
+  var allows = rules.filter(function (r) { return r.action !== "deny"; });
+  var wrong = allows.filter(function (r) { return !letsOnly(r, site); });
+  if (wrong.length) return JSON.stringify(wrong[0]);
+  if (allows.length === rules.length) return "nothing is denied";
+  return site && !allows.length ? "no way through to " + site : "yes";
+}
+
 function run(argv) {
   var cmd = argv[0], model, rules, i;
-  // test-add, test-remove, test-count: the same, with the install test's own note,
+  // test-add and so on: the same, with the install test's own note,
   // so a test never touches the night rules.
   if (cmd.indexOf("test-") === 0) { cmd = cmd.slice(5); NOTE = TEST_NOTE; }
   if (cmd === "count" || cmd === "denies" || cmd === "describe") {
@@ -82,6 +98,7 @@ function run(argv) {
       return isOurs(x) && (cmd === "count" || x.action === "deny");
     }).length);
   }
+  if (cmd === "whole") return whole(findRules(JSON.parse(readText(argv[1]))).filter(isOurs), argv[2] || "");
   if (cmd === "add" || cmd === "remove") {
     model = JSON.parse(readText(argv[1]));
     rules = findRules(model);
@@ -108,7 +125,7 @@ function run(argv) {
     writeText(argv[2], JSON.stringify(model, null, 2));
     return String(added);
   }
-  throw new Error("usage: ls-rules.js add|remove|count|denies|describe ...");
+  throw new Error("usage: ls-rules.js add|remove|count|denies|whole|describe ...");
 }
 
 if (typeof process !== "undefined" && typeof require !== "undefined" && require.main === module) {

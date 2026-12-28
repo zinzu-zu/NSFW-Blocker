@@ -15,20 +15,22 @@
 #                                    rank empty, go::13:NAME, for the usual bot)
 #                                    or justgo:13:LEVEL (win at Go in Just Go against that level or a stronger one)
 #   nightlock check-player NAME      says "Found ..." if online-go.com has this player, else why not
+#   nightlock ping                   asks the background job if it's there (the installer's test)
 #   nightlock just-go-levels         says "Levels: A|B" with the levels you've played in Just Go, else why not
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
-#   nightlock unlock                 turn the lock off: opens the words window, or starts the wait or the Go game
+#   nightlock unlock                 turn the lock off: opens the words window or starts the wait;
+#                                    with Go, says which win opens the lock
 #   nightlock off                    turn the lock off for good, while a win at Go has it open
-#   nightlock keep                   cancel the wait or the Go game, so the lock stays on;
-#                                    after a win at Go, close the lock again before its hours are over
+#   nightlock keep                   cancel the wait, so the lock stays on; after a win at Go,
+#                                    close the lock again before its hours are over
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=bin/nightlock-lib.sh
 . "$HERE/nightlock-lib.sh"
 
 STATUS="$NL_PUB/status"
-WAIT=${NIGHTLOCK_WAIT:-15}   # seconds to wait for the background job's answer
+WAIT=${NIGHTLOCK_WAIT:-30}   # seconds to wait for the background job's answer
 
 say() { printf '%s\n' "$*"; }
 
@@ -44,11 +46,11 @@ request() {
     say "Night Lock couldn't hand over the request."; return 1
   fi
   i=0
-  while [ "$i" -lt $(( WAIT * 2 )) ]; do
+  while [ "$i" -lt $(( WAIT * 5 )) ]; do
     if [ "$(nl_get "$STATUS" result_id)" = "$id" ]; then
       nl_get "$STATUS" result_text; return 0
     fi
-    sleep 0.5; i=$((i + 1))
+    sleep 0.2; i=$((i + 1))
   done
   say "Night Lock's background part didn't answer. Run \"Install Night Lock.command\" again to restart it."
   return 1
@@ -114,5 +116,6 @@ case $cmd in
   keep) request keep ;;
   check-player) request check-player "go_user=${1-}" ;;
   just-go-levels) request just-go-levels ;;
+  ping) request ping ;;
   *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
 esac

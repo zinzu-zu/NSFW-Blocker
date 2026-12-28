@@ -254,7 +254,7 @@ on askTurningOff()
 	set method to runCli("get method")
 	if method is "wait" then set usual to waitIt
 	if method is "go" then set usual to winIt
-	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it opens for " & hoursText(runCli("get go_open_hours")) & " once you beat the computer, on online-go.com or in Just Go. Then it closes again by itself, unless you turn it off for good.", {typeIt, waitIt, winIt}, usual)
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: whenever you beat the computer, on online-go.com or in Just Go, the lock opens for " & hoursText(runCli("get go_open_hours")) & ". Then it closes again by itself, unless you turn it off for good.", {typeIt, waitIt, winIt}, usual)
 	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))
@@ -278,9 +278,9 @@ on turnOn()
 	set priceStart to "To turn it off, you'll have to "
 	if offRule starts with "go:" or offRule starts with "justgo:" then set priceStart to "To open it for " & hoursText(runCli("get go_open_hours")) & ", you'll have to "
 	if offRule starts with "go:" then
-		set price to "win a game of Go against " & runCli("get go_bot") & " on online-go.com. Only a game you start after asking counts, without handicap"
+		set price to "win a game of Go against " & runCli("get go_bot") & " on online-go.com, without handicap"
 	else if offRule starts with "justgo:" then
-		set price to "win a game of Go in Just Go against " & (item 3 of splitText(offRule, ":")) & " or stronger. Only a game that ends after asking counts, without handicap"
+		set price to "win a game of Go in Just Go against " & (item 3 of splitText(offRule, ":")) & " or stronger, without handicap"
 	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else

@@ -2,7 +2,8 @@
 # Night Lock's background job. launchd runs it as root, all the time
 # (/Library/LaunchDaemons/com.zinzu.nightlock.plist). Every few seconds it:
 #   1. reads the requests the Night Lock app drops in /Users/Shared/Night Lock/requests
-#      (turn on, add an app, postpone, turn off by typing words or waiting, open it for some hours by winning at Go);
+#      (turn on, add an app, postpone, turn off), and looks whether you won at Go,
+#      if that's what opens the lock;
 #   2. during the night, takes the listed apps' internet away with Little Snitch
 #      (when it's installed and allows Terminal access) and leaves them open,
 #      or else closes them, with a three-minute "save your work" cat first;
@@ -12,7 +13,7 @@
 # Settings and state are in /Library/Application Support/Night Lock/private,
 # which only root can change, so the lock can't be edited away.
 #   nightlock-daemon          run forever (what launchd does)
-#   nightlock-daemon --once   one pass, for the tests
+#   nightlock-daemon --once   one pass, for the tests (--first: the one right after starting)
 #   nightlock-daemon --test-littlesnitch   check that Little Snitch takes rules (the installer runs it)
 set -u
 umask 022
@@ -21,7 +22,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/nightlock-lib.sh"
 
 ONCE=""
-[ "${1-}" = "--once" ] && ONCE=1
+FIRST=1                         # set until the first pass after starting is over
+case ${1-} in --once) ONCE=1; FIRST="" ;; --first) ONCE=1 ;; esac
 TEST_LS=""
 [ "${1-}" = "--test-littlesnitch" ] && TEST_LS=1
 
@@ -32,6 +34,7 @@ UI_PID="$NL_PRIV/ui.pid"
 CH_PID="$NL_PRIV/challenge.pid"
 CH_RESULT="$NL_PRIV/unlock-result"
 LSDIR="$NL_PRIV/littlesnitch"   # copies of Little Snitch's rules, before and after each change
+GO_ERROR="$NL_PRIV/go-error"    # why the last look at online-go.com or Just Go failed
 
 # ---- Talking to macOS (the tests swap these for fakes) ----------------------
 FAKE=${NIGHTLOCK_FAKE:-}         # a folder: the fakes read and write there
@@ -74,16 +77,29 @@ ls_js() {
   /usr/bin/osascript -l JavaScript "$NL_SHARE/ls-rules.js" "$@"
 }
 
+# Whether this Mac can open a web page now (for the install test).
+can_open() { # URL
+  if [ -n "$FAKE" ]; then "$FAKE/can-open" "$1"; return; fi
+  /usr/bin/curl -sS --proto '=https' --max-time "$NL_GO_TIMEOUT" -o /dev/null "$1" 2>> "$NL_LOG"
+}
+
+# Whether macOS lets Night Lock look into a folder. Its privacy rules hold for root too.
+can_read() { # FOLDER
+  if [ -n "$FAKE" ] && [ -f "$FAKE/keeps-out" ]; then return 1; fi
+  ls "$1" > /dev/null 2> "$GO_ERROR"
+}
+
 # Asks online-go.com and saves the answer: ogs_fetch FILE PATH [curl options].
 ogs_fetch() {
   local out=$1 path=$2; shift 2
   rm -f "$out"
   if [ -n "$FAKE" ]; then
+    echo "$path" >> "$FAKE/ogs-calls"
     case $path in */games/) cp "$FAKE/ogs-games.json" "$out" ;; *) cp "$FAKE/ogs-user.json" "$out" ;; esac 2>/dev/null
     return
   fi
-  /usr/bin/curl -sSf --proto '=https' --max-time "$NL_GO_TIMEOUT" --max-filesize 5000000 -o "$out" \
-    -G "https://$NL_GO_SITE/api/v1/$path" "$@" 2>> "$NL_LOG"
+  /usr/bin/curl -sSf --compressed --proto '=https' --max-time "$NL_GO_TIMEOUT" --max-filesize 5000000 -o "$out" \
+    -G "https://$NL_GO_SITE/api/v1/$path" "$@" 2> "$GO_ERROR"
 }
 
 # Reads those answers, and Just Go's saved games (share/go-check.js).
@@ -109,8 +125,8 @@ limited() {
   local pid i=0
   "$@" < /dev/null >> "$NL_LOG" 2>&1 & pid=$!
   while kill -0 "$pid" 2>/dev/null; do
-    if [ "$i" -ge "$NL_LS_WAIT" ]; then kill "$pid" 2>/dev/null; log "Stopped after ${NL_LS_WAIT}s: $*"; return 1; fi
-    sleep 1; i=$((i + 1))
+    if [ "$i" -ge $(( NL_LS_WAIT * 5 )) ]; then kill "$pid" 2>/dev/null; log "Stopped after ${NL_LS_WAIT}s: $*"; return 1; fi
+    sleep 0.2; i=$((i + 1))
   done
   wait "$pid"
 }
@@ -197,13 +213,14 @@ load() {
   ENABLED=$(nl_get "$STATE" enabled 0)
   UNLOCK_AT=$(nl_get "$STATE" unlock_at 0)   # when the wait to turn off ends; 0 = not waiting
   [[ $UNLOCK_AT =~ ^[0-9]+$ ]] || UNLOCK_AT=0
-  GO_SINCE=$(nl_get "$STATE" go_since 0)     # when you asked to play Go for it; 0 = not playing
-  [[ $GO_SINCE =~ ^[0-9]+$ ]] || GO_SINCE=0
   OPEN_UNTIL=$(nl_get "$STATE" open_until 0) # after a win at Go: open until then, then on again
   [[ $OPEN_UNTIL =~ ^[0-9]+$ ]] || OPEN_UNTIL=0
-  GO_LAST=$(nl_get "$STATE" go_last 0)
+  GO_FROM=$(nl_get "$STATE" go_from 0)       # only games that ended from then on can open the lock
+  [[ $GO_FROM =~ ^[0-9]+$ ]] || GO_FROM=0
+  GO_LAST=$(nl_get "$STATE" go_last 0)       # the last look for a win, and what it found to tell you
+  [[ $GO_LAST =~ ^[0-9]+$ ]] || GO_LAST=0
   GO_NOTE=$(nl_get "$STATE" go_note)
-  LS_GO=$(nl_get "$STATE" ls_go 0)           # 1: the night rules now let online-go.com through
+  LS_SITE=$(nl_get "$STATE" ls_site)         # 1: the last night rules let online-go.com through, 0: they don't
   PP_NIGHT=$(nl_get "$STATE" postpone_night)
   PP_UNTIL=$(nl_get "$STATE" postpone_until 0)
   PP_USED=$(nl_get "$STATE" postpones)
@@ -217,6 +234,7 @@ load() {
   LS_ON=$(nl_get "$STATE" ls_on 0)
   LS_FAILED=$(nl_get "$STATE" ls_failed)
   LS_LAST=$(nl_get "$STATE" ls_last 0)
+  [[ $LS_LAST =~ ^[0-9]+$ ]] || LS_LAST=0
   PRE=$(nl_get "$STATE" restart)
   CW=$(nl_get "$STATE" close_warned)
   CLOSED_NIGHT=$(nl_get "$STATE" closed_night)
@@ -245,11 +263,10 @@ save_state() {
       "$ENABLED" "$UNLOCK_AT" "$PP_NIGHT" "$PP_UNTIL" "$PP_USED"
     printf 'warn_target=%s\nwarn_level=%s\nnight_target=%s\nlast_note=%s\nterms=%s\n' \
       "$WARN_TARGET" "$WARN_LEVEL" "$NIGHT_TARGET" "$LAST_NOTE" "$TERMS"
-    printf 'open_until=%s\n' "$OPEN_UNTIL"
-    printf 'go_since=%s\ngo_last=%s\ngo_note=%s\nls_go=%s\n' "$GO_SINCE" "$GO_LAST" "$GO_NOTE" "$LS_GO"
+    printf 'open_until=%s\ngo_from=%s\ngo_last=%s\ngo_note=%s\n' "$OPEN_UNTIL" "$GO_FROM" "$GO_LAST" "$GO_NOTE"
     printf 'result_id=%s\nresult_text=%s\n' "$RESULT_ID" "$RESULT_TEXT"
-    printf 'ls_on=%s\nls_failed=%s\nls_last=%s\nrestart=%s\nclose_warned=%s\n' \
-      "$LS_ON" "$LS_FAILED" "$LS_LAST" "$PRE" "$CW"
+    printf 'ls_on=%s\nls_site=%s\nls_failed=%s\nls_last=%s\nrestart=%s\nclose_warned=%s\n' \
+      "$LS_ON" "$LS_SITE" "$LS_FAILED" "$LS_LAST" "$PRE" "$CW"
     printf 'closed_night=%s\nclosed_apps=%s\n' "$CLOSED_NIGHT" "$CLOSED_APPS"
   )
   [ "$now_state" = "$LAST_STATE" ] && [ -f "$STATE" ] && return 0
@@ -354,10 +371,11 @@ find_player() { # NAME
   FOUND_ID=""; FOUND_NAME=""
   if ! nl_valid_player "$1"; then R="That doesn't look like an $NL_GO_SITE player name."; return 1; fi
   if ! ogs_fetch "$file" players --data-urlencode "username=$1"; then
+    log "Player lookup: $(head -n 1 "$GO_ERROR")"
     R="Couldn't reach $NL_GO_SITE. Check the internet, and if Little Snitch asks about curl, allow it. Then try again."; return 1
   fi
-  if ! line=$(go_js user "$file" "$1" 2>"$NL_PRIV/go-error"); then
-    err=$(head -n 1 "$NL_PRIV/go-error"); log "Player lookup: $err"
+  if ! line=$(go_js user "$file" "$1" 2> "$GO_ERROR"); then
+    err=$(head -n 1 "$GO_ERROR"); log "Player lookup: $err"
     case $err in
       *"is a bot"*) R="That player is a bot. Use your own $NL_GO_SITE name." ;;
       *) R="$NL_GO_SITE has no player called \"$1\". Check the spelling, capitals included." ;;
@@ -374,15 +392,17 @@ do_check_player() { # FILE
 
 # Just Go's saved games that ended at or after SINCE, oldest first, into JG_FILES.
 # Just Go names each one after the second it ended: match_1798477368.sav.
+# Fails with 1 when Just Go isn't there, with 2 when macOS keeps Night Lock out.
 just_go_files() { # SINCE
   local home dir f t
   JG_FILES=()
   home=$(nl_get "$NL_PRIV/owner" home)
   dir="$home/$NL_JUSTGO_GAMES"
   [ -n "$home" ] && [ -d "$dir" ] || return 1
+  can_read "$dir" || return 2
   for f in "$dir"/match_*.sav; do
     t=${f##*/match_}; t=${t%.sav}
-    [[ $t =~ ^[0-9]{10}$ ]] && [ "$t" -ge "$1" ] || continue
+    [[ $t =~ ^[0-9]{10}$ ]] && [ "$t" -ge "$1" ] && [ "$t" -le "$NOW" ] || continue
     [ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le "$NL_JUSTGO_MAX_BYTES" ] && JG_FILES+=("$f")
   done
   return 0
@@ -393,11 +413,18 @@ just_go_files() { # SINCE
 find_levels() {
   local line n
   FOUND_NAME=""; FOUND_LEVELS=""
-  just_go_files 0 || { R="Couldn't find Just Go's saved games. Install Just Go from Steam and finish a game against the computer first."; return 1; }
+  just_go_files 0
+  case $? in
+    1) R="Couldn't find Just Go's saved games. Install Just Go from Steam and finish a game against the computer first."; return 1 ;;
+    2) log "Just Go: $(head -n 1 "$GO_ERROR")"
+      R="macOS doesn't let Night Lock read Just Go's saved games, so play on $NL_GO_SITE instead."; return 1 ;;
+  esac
   n=${#JG_FILES[@]}
+  if [ "$n" = 0 ]; then R="There are no saved games in Just Go yet. Finish a game against the computer first (resigning is fine), then try again."; return 1; fi
   [ "$n" -gt "$NL_JUSTGO_LOOK_BACK" ] && JG_FILES=("${JG_FILES[@]:$((n - NL_JUSTGO_LOOK_BACK))}")
-  if [ "$n" = 0 ] || ! line=$(go_js justgo-levels "${JG_FILES[@]}" 2>> "$NL_LOG"); then
-    R="Night Lock can't tell from Just Go's saved games which name is yours. Finish games against two different levels of the computer (resigning is fine), then try again."; return 1
+  if ! line=$(go_js justgo-levels "$NL_JUSTGO_LEVELS" "${JG_FILES[@]}" 2> "$GO_ERROR"); then
+    log "Just Go: $(head -n 1 "$GO_ERROR")"
+    R="Night Lock can't tell from Just Go's saved games which name is yours. Finish a game against another level of the computer (resigning is fine), then try again."; return 1
   fi
   FOUND_NAME=${line%%$'\t'*}; FOUND_LEVELS=${line#*$'\t'}
 }
@@ -447,9 +474,9 @@ do_on() { # FILE
     GO_USER=$FOUND_NAME; GO_ID=$FOUND_ID
   fi
   GO_WHERE=$gp
-  GO_RANK=$gr; GO_SIZE=$gz; GO_SINCE=0; GO_NOTE=""
+  GO_RANK=$gr; GO_SIZE=$gz; GO_LAST=0; GO_NOTE=""
+  is_open || { OPEN_UNTIL=0; GO_FROM=$NOW; }   # earlier games don't count
   START=$s; END=$e; METHOD=$m; WORDS=$w; HOURS=$((10#$h)); APPS=$newapps; ENABLED=1; UNLOCK_AT=0
-  is_open || OPEN_UNTIL=0
   compute
   WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
   save_config
@@ -496,7 +523,7 @@ challenge_running() { [ -f "$CH_PID" ] && kill -0 "$(cat "$CH_PID")" 2>/dev/null
 do_unlock() {
   if [ "$ENABLED" != 1 ]; then R="Night Lock is already off."; return; fi
   if is_open; then R="Night Lock is already open, until $(nl_day_hm "$OPEN_UNTIL")."; return; fi
-  case $METHOD in wait) start_wait; return ;; go) start_go; return ;; esac
+  case $METHOD in wait) start_wait; return ;; go) go_help; return ;; esac
   if challenge_running; then R="The words window is already open."; return; fi
   start_challenge
   R="A window with $WORDS words is opening. Type them to turn the lock off."
@@ -522,20 +549,14 @@ do_off() {
 
 do_keep() {
   if is_open; then
-    OPEN_UNTIL=0; WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
+    OPEN_UNTIL=0; GO_FROM=$NOW; WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
     compute
     history_note "Closed the lock again, before its hours after the win were over."
     R="Night Lock is closed again. 🐱🌙 The apps sleep from $START until $END."
     return
   fi
-  if [ "$ENABLED" != 1 ] || { [ "$UNLOCK_AT" = 0 ] && [ "$GO_SINCE" = 0 ]; }; then
+  if [ "$ENABLED" != 1 ] || [ "$UNLOCK_AT" = 0 ]; then
     R="Night Lock wasn't turning off, so nothing changed."; return
-  fi
-  if [ "$METHOD" = go ]; then
-    GO_SINCE=0; GO_NOTE=""
-    history_note "Kept the lock: stopped playing Go for it."
-    R="The lock stays on. 🐱💛 If you ask to turn it off again, only a game you start after that counts."
-    return
   fi
   UNLOCK_AT=0
   history_note "Kept the lock: the wait to turn off was cancelled."
@@ -547,71 +568,79 @@ finish_wait() {
   turn_off "Turned off, after waiting $(nl_hours "$HOURS")." "The $(nl_hours "$HOURS") you waited are over."
 }
 
-# Opening the lock by winning at Go: only a game started after asking counts, and
-# asking again doesn't start over (a game may be going on).
-start_go() {
-  if [ "$GO_SINCE" = 0 ]; then
-    GO_SINCE=$NOW; GO_LAST=$NOW; GO_NOTE=""
-    history_note "Asked to open the lock: playing Go for it, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 )))."
-  fi
+# ---- Opening the lock by winning at Go ----------------------------------------
+# Nothing to ask for first: the job keeps looking for a win by itself. A win counts
+# from the moment the lock is turned on, once, and opens the lock until
+# NL_GO_OPEN_HOURS after the game ended.
+
+# What the app says when you want to open the lock this way.
+go_help() {
+  local where="on $NL_GO_SITE as $GO_USER" more
   if [ "$GO_WHERE" = justgo ]; then
-    R="Game on! ⚫️⚪️🐱 Open Just Go and start a new game $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock opens by itself within a minute, for $(nl_hours "$NL_GO_OPEN_HOURS"). Just Go works during the lock too."
-    return
+    where="in Just Go"; more="Just Go works during the lock too."
+  elif ! ls_wanted; then
+    more="Without Little Snitch your browsers are closed during the lock, so play before $START, after $END or on another device."
+  elif [ "$LS_SITE" = 0 ] || [ "$(cat "$LSDIR/site-test" 2>/dev/null)" = blocked ]; then
+    more="During the lock Little Snitch blocks $NL_GO_SITE too, so play before $START or on another device."
+  else
+    more="During the lock, your browsers can open $NL_GO_SITE and nothing else."
   fi
-  R="Game on! ⚫️⚪️🐱 On $NL_GO_SITE, start a new game as $GO_USER $(go_rules). Win it before $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))) and the lock opens by itself within a minute, for $(nl_hours "$NL_GO_OPEN_HOURS")."
-  if ls_wanted; then R="$R During the lock, your browsers can open $NL_GO_SITE and nothing else."
-  else R="$R Without Little Snitch your browsers are closed during the lock, so play before $START or after $END."; fi
+  R="Game on! ⚫️⚪️🐱 Win a game $where, $(go_rules). Within a minute the lock opens by itself, until $(nl_hours "$NL_GO_OPEN_HOURS") after the game. $more${GO_NOTE:+ $GO_NOTE}"
 }
 
-# Each looks for a win since you asked, and prints go-check.js's answer.
-ogs_win() {
+# Each prints go-check.js's answer about the games that ended at or after SINCE.
+ogs_win() { # SINCE
   local file="$NL_PRIV/go-games.json"
   ogs_fetch "$file" "players/$GO_ID/games/" -d ordering=-id -d page_size=20 \
-    && go_js win "$file" "$GO_ID" "$GO_SINCE" "$(nl_rank_number "$GO_RANK")" "$GO_SIZE" 2>> "$NL_LOG"
+    && go_js win "$file" "$GO_ID" "$1" $(( NL_GO_LONGEST_HOURS * 3600 )) "$(nl_rank_number "$GO_RANK")" "$GO_SIZE" 2> "$GO_ERROR"
 }
 
-just_go_win() {
-  just_go_files "$GO_SINCE" || return 1
+just_go_win() { # SINCE
+  just_go_files "$1" || return 1
   [ "${#JG_FILES[@]}" -gt 0 ] || { echo none; return; }
-  go_js justgo-win "$JG_ME" "$(levels_that_count)" "$GO_SIZE" "${JG_FILES[@]}" 2>> "$NL_LOG"
+  go_js justgo-win "$JG_ME" "$NL_JUSTGO_LEVELS" "$(levels_that_count)" "$GO_SIZE" "${JG_FILES[@]}" 2> "$GO_ERROR"
 }
 
-finish_go() {
-  local line
-  if [ "$ENABLED" != 1 ] || [ "$METHOD" != go ] || [ "$GO_SINCE" = 0 ]; then return 0; fi
+look_for_a_win() {
+  local since line
+  if [ "$ENABLED" != 1 ] || [ "$METHOD" != go ]; then return 0; fi
+  if [ -n "$FIRST" ] || [ "$GO_LAST" -gt "$NOW" ]; then GO_LAST=0; fi   # just started, or the clock was set back
   [ $(( NOW - GO_LAST )) -ge "$NL_GO_CHECK_SECONDS" ] || return 0
+  if [ "$GO_WHERE" = ogs ] && [ $(( NOW - GO_LAST )) -lt "$NL_GO_AWAY_SECONDS" ] && ! user_active; then return 0; fi
   GO_LAST=$NOW
-  if [ "$GO_WHERE" = justgo ]; then
-    line=$(just_go_win) || { line=""; GO_NOTE="Couldn't read Just Go's saved games at $(nl_hm "$NOW"); trying again."; }
-  else
-    line=$(ogs_win) || { line=""; GO_NOTE="Couldn't reach $NL_GO_SITE at $(nl_hm "$NOW"); trying again."; }
-  fi
+  since=$(( NOW - NL_GO_OPEN_HOURS * 3600 + 1 ))
+  [ "$GO_FROM" -gt "$since" ] && since=$GO_FROM
+  : > "$GO_ERROR"
+  if [ "$GO_WHERE" = justgo ]; then line=$(just_go_win "$since") || line="Couldn't read Just Go's saved games"
+  else line=$(ogs_win "$since") || line="Couldn't reach $NL_GO_SITE"; fi
+  [ -n "$FIRST" ] && log "Go: first look after starting: ${line//$'\t'/ }"
   case $line in
-    win*) line=${line#*$'\t'}; GO_NOTE=""
-      open_for_a_while "$line"; return ;;
-    no$'\t'*) line="Your last game doesn't count: ${line#*$'\t'}."
-      [ "$line" = "$GO_NOTE" ] || log "Go: $line"
-      GO_NOTE=$line ;;
+    win$'\t'*) line=${line#*$'\t'}; GO_NOTE=""
+      open_for_a_while "${line%%$'\t'*}" "${line#*$'\t'}" ;;
+    no$'\t'*) go_note "Your last game doesn't count: ${line#*$'\t'}." ;;
     none) GO_NOTE="" ;;
+    *) case $GO_NOTE in "$line since "*) ;; *) go_note "$line since $(nl_hm "$NOW"); still trying." ;; esac ;;
   esac
-  if [ "$NOW" -ge $(( GO_SINCE + NL_GO_HOURS * 3600 )) ]; then
-    GO_SINCE=0; GO_NOTE=""
-    history_note "No win at Go within $NL_GO_HOURS hours, so the lock stayed on."
-    ui_busy || ui_show note "The $NL_GO_HOURS hours to win at Go are over, so the lock stays on. 🐱 You can ask again from Night Lock."
-  fi
+}
+
+go_note() { # TEXT: what the app says about your last game, or why nobody can tell
+  local why
+  [ "$1" = "$GO_NOTE" ] && return
+  GO_NOTE=$1; why=$(head -n 1 "$GO_ERROR" 2>/dev/null)
+  log "Go: $1${why:+ ($why)}"
 }
 
 # A win opens the lock for a few hours. It stays on, so tonight's start just
 # moves, with the cats' 30 and 5 minute warnings before it closes again.
-open_for_a_while() { # WHO_YOU_BEAT
-  GO_SINCE=0; OPEN_UNTIL=$(( NOW + NL_GO_OPEN_HOURS * 3600 ))
+open_for_a_while() { # WHEN_THE_GAME_ENDED WHO_YOU_BEAT
+  GO_FROM=$(( $1 + 1 )); OPEN_UNTIL=$(( $1 + NL_GO_OPEN_HOURS * 3600 ))
   LS_LAST=0   # give the apps their internet back on this same pass
-  history_note "Beat $1 at Go: the lock is open until $(nl_day_hm "$OPEN_UNTIL")."
-  ui_show open "You beat $1 at Go."
+  history_note "Beat $2 at Go: the lock is open until $(nl_day_hm "$OPEN_UNTIL")."
+  ui_show open "You beat $2 at Go."
 }
 
 turn_off() { # HISTORY_LINE REASON
-  ENABLED=0; UNLOCK_AT=0; GO_SINCE=0; OPEN_UNTIL=0; PP_NIGHT=""; PP_UNTIL=0
+  ENABLED=0; UNLOCK_AT=0; OPEN_UNTIL=0; GO_NOTE=""; PP_NIGHT=""; PP_UNTIL=0
   LS_LAST=0   # take Little Snitch's night rules out on this same pass
   history_note "$1"
   ui_show off "$2"
@@ -641,6 +670,7 @@ read_requests() {
       keep) do_keep ;;
       just-go-levels) do_just_go_levels ;;
       check-player) do_check_player "$f" ;;
+      ping) R="Night Lock is awake." ;;
       *) R="Night Lock didn't understand that request." ;;
     esac
     log "Request $cmd: $R"
@@ -757,7 +787,7 @@ ui_show() {
   esac
   case $kind in
     warn30) ic=cat-moon
-      msg="Meow! 🐱 In 30 minutes, at $(nl_hm "$EFF_E"), your night lock begins.
+      msg="Meow! 🐱 In $(( (EFF_E - NOW + 59) / 60 )) minutes, at $(nl_hm "$EFF_E"), your night lock begins.
 
 Your browsers, chats and AI apps will curl up and go to sleep. That's on purpose: you set this lock to bring your body back to Nature's rhythm, with soft evenings, real darkness and sleep that comes by itself. 🌙
 
@@ -899,21 +929,21 @@ app_paths() {
 }
 
 ls_apply() {
-  local paths=() p n go=()
+  local paths=() p
   mkdir -p "$LSDIR"; chmod 700 "$LSDIR"
   while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done <<< "$(app_paths)"
   [ "${#paths[@]}" -gt 0 ] || { log "Little Snitch: none of the apps is installed, nothing to block."; return 1; }
   ls_export "$LSDIR/before-night.json" || { log "Little Snitch didn't hand over its rules. Is 'Allow access via Terminal' on in its Security settings?"; return 1; }
-  # While you play Go to turn the lock off, the Go site stays reachable (and
-  # Night Lock's own curl may ask it who won).
-  LS_GO=$(playing_go)
-  [ "$LS_GO" = 1 ] && go=(--allow-site "$NL_GO_SITE" /usr/bin/curl)
-  ls_js add "$LSDIR/before-night.json" "$LSDIR/night.json" ${go[@]+"${go[@]}"} "${paths[@]}" >> "$NL_LOG" 2>&1 \
-    || { log "Little Snitch: couldn't add the night rules to its rules file."; return 1; }
-  if ls_restore "$LSDIR/night.json" && ls_export "$LSDIR/check.json" \
-      && n=$(ls_js count "$LSDIR/check.json") && [ "$n" -ge 1 ]; then
+  LS_SITE=0
+  # When a win on online-go.com opens the lock, the browsers may still go there (and
+  # Night Lock's own curl, to ask who won).
+  if go_site_wanted; then
+    if ls_put "$NL_GO_SITE" /usr/bin/curl "${paths[@]}"; then LS_SITE=1
+    else log "Little Snitch didn't take the way through to $NL_GO_SITE, so that site is blocked too."; fi
+  fi
+  if [ "$LS_SITE" = 1 ] || ls_put "" "" "${paths[@]}"; then
     printf '%s\n' "${paths[@]}" > "$LSDIR/paths.txt"
-    log "Little Snitch: blocked the internet of ${#paths[@]} programs."
+    log "Little Snitch: blocked the internet of ${#paths[@]} programs$([ "$LS_SITE" = 1 ] && echo ", except for $NL_GO_SITE")."
     return 0
   fi
   log "Little Snitch didn't keep the night rules. Putting its own rules back."
@@ -921,8 +951,21 @@ ls_apply() {
   return 1
 }
 
+# Gives Little Snitch the night rules, and checks that it has them just like that.
+# With a SITE, the programs may still go there, and so may ALSO.
+ls_put() { # SITE ALSO PROGRAM...
+  local site=$1 also=$2 whole; shift 2
+  ls_js add "$LSDIR/before-night.json" "$LSDIR/night.json" ${site:+--allow-site "$site" "$also"} "$@" >> "$NL_LOG" 2>&1 \
+    || { log "Little Snitch: couldn't add the night rules to its rules file."; return 1; }
+  ls_restore "$LSDIR/night.json" && ls_export "$LSDIR/check.json" \
+    && whole=$(ls_js whole "$LSDIR/check.json" "$site" 2>> "$NL_LOG") || return 1
+  [ "$whole" = yes ] && return 0
+  log "Little Snitch kept other rules than it got: $whole"
+  return 1
+}
+
 # On online-go.com, that is: Just Go isn't one of the blocked apps and needs no internet.
-playing_go() { if [ "$METHOD$GO_WHERE" = googs ] && [ "$GO_SINCE" != 0 ]; then echo 1; else echo 0; fi; }
+go_site_wanted() { [ "$METHOD$GO_WHERE" = googs ]; }
 
 ls_remove() {
   local n
@@ -934,6 +977,24 @@ ls_remove() {
 
 ls_count() {
   ls_export "$LSDIR/check.json" && ls_js denies "$LSDIR/check.json"
+}
+
+# Right after starting: rules that a run stopped halfway left in Little Snitch. Night
+# rules are taken in charge again (or the apps would stay offline in the daytime too),
+# and what's left of an install test goes.
+ls_find_leftovers() {
+  local n
+  ls_wanted && ls_export "$LSDIR/check.json" || return 0
+  n=$(ls_js test-count "$LSDIR/check.json") || return 0
+  if [ "$n" != 0 ]; then
+    log "Little Snitch: taking out $n rules left from an install test."
+    ls_js test-remove "$LSDIR/check.json" "$LSDIR/test-after.json" >> "$NL_LOG" 2>&1 && ls_restore "$LSDIR/test-after.json"
+  fi
+  n=$(ls_js denies "$LSDIR/check.json") || return 0
+  if [ "$LS_ON" != 1 ] && [ "$n" != 0 ]; then
+    LS_ON=1; LS_SITE=""; LS_LAST=0
+    log "Little Snitch: found $n night rules from before the restart."
+  fi
 }
 
 # The installer's test: add a rule for a program that doesn't exist, check that
@@ -960,12 +1021,44 @@ test_littlesnitch() {
       && ls_restore "$LSDIR/test-after.json" && ls_export "$LSDIR/test-check.json" \
       && n=$(ls_js test-count "$LSDIR/test-check.json") && [ "$n" = 0 ]; then
     echo "✅ Little Snitch works with Night Lock: at night the apps lose their internet and stay open."
-    echo ok > "$LSDIR/test-result"; return 0
+    echo ok > "$LSDIR/test-result"
+    if go_site_wanted; then test_go_site; fi
+    return 0
   fi
   ls_restore "$LSDIR/test-before.json"
   echo "⚠️  Little Snitch didn't take Night Lock's test rule, so your Little Snitch rules were put back"
   echo "   as they were. Night Lock will close the apps at night instead. Details are in the run log."
   echo failed > "$LSDIR/test-result"; return 1
+}
+
+# When a win on online-go.com opens the lock: can that site be opened during the lock,
+# and nothing else? Tried with real connections, by giving curl the night rules for a
+# moment. The night rules ask for this way through whatever comes out; the result is
+# only for what the app says (site-test).
+test_go_site() {
+  local site=blocked other=blocked kept=none
+  echo unknown > "$LSDIR/site-test"
+  trap '' HUP INT TERM   # closing the window now would leave curl with these rules
+  if ls_js test-add "$LSDIR/test-before.json" "$LSDIR/test.json" --allow-site "$NL_GO_SITE" \
+        "/Applications/Night Lock Test.app/Contents/MacOS/Night Lock Test" /usr/bin/curl >> "$NL_LOG" 2>&1 \
+      && ls_restore "$LSDIR/test.json"; then
+    ls_export "$LSDIR/test-check.json" && kept=$(ls_js test-whole "$LSDIR/test-check.json" "$NL_GO_SITE" 2>&1)
+    can_open "https://$NL_GO_SITE/" && site=open
+    can_open "https://$NL_OTHER_SITE/" && other=open
+  fi
+  ls_restore "$LSDIR/test-after.json" || { sleep 2; ls_restore "$LSDIR/test-after.json"; }
+  trap - HUP INT TERM
+  if [ "$site" = blocked ] && ! can_open "https://$NL_GO_SITE/"; then site="out of reach, also without the rules"; fi
+  log "Little Snitch test with real connections: $NL_GO_SITE $site, $NL_OTHER_SITE $other (kept the rules: $kept)."
+  case $site,$other in
+    open,blocked) echo ok > "$LSDIR/site-test"
+      echo "✅ Tried with test connections: during the lock your browsers can open $NL_GO_SITE and nothing else." ;;
+    blocked,*) echo blocked > "$LSDIR/site-test"
+      echo "⚠️  During the lock Little Snitch blocks $NL_GO_SITE too, so play before the lock starts or on"
+      echo "   another device. A win still opens the lock." ;;
+    open,open) echo "⚠️  Night Lock's rules are in Little Snitch, but it didn't block a test connection. Check that"
+      echo "   its network filter is switched on." ;;
+  esac
 }
 
 # ---- Closing the apps -------------------------------------------------------
@@ -991,8 +1084,9 @@ enforce() {
   local names pid path name t dl found bundle lsmode=0 newterms="" newcw=""
   local warn_list="" closed="" n reapply=""
   CLOSING_NOW=""
+  [ "$LS_LAST" -gt "$NOW" ] && LS_LAST=0   # the clock was set back
   if [ "$BLOCKING" != 1 ]; then
-    TERMS=""; CW=""; PRE=""
+    TERMS=""; CW=""; PRE=""; CLOSED_APPS=""   # the next lock warns again before it closes an app
     if [ "$LS_ON" = 1 ] && [ $(( NOW - LS_LAST )) -ge "$NL_LS_CHECK_SECONDS" ]; then
       LS_LAST=$NOW
       if ls_remove; then LS_ON=0; log "Little Snitch: the night rules are off."
@@ -1024,8 +1118,11 @@ enforce() {
     fi
   fi
   [ "$LS_ON" = 1 ] && [ "$LS_FAILED" != "$NIGHT" ] && lsmode=1
-  # Started or stopped playing Go: the rules let the Go site through, or don't any more.
-  [ "$lsmode" = 1 ] && [ "$LS_GO" != "$(playing_go)" ] && reapply=1
+  # Night rules from an older version or from before a restart may miss the way to the Go site.
+  # (If Little Snitch refuses that change, those rules simply stay as they are.)
+  if [ "$lsmode" = 1 ] && [ -z "$LS_SITE" ] && go_site_wanted; then
+    LS_LAST=$NOW; ls_apply || LS_SITE=0
+  fi
 
   while read -r pid path; do
     [[ $pid =~ ^[0-9]+$ ]] || continue
@@ -1097,7 +1194,7 @@ write_status() {
     printf 'enabled=%s\nblocking=%s\nstart=%s\nend=%s\nwords=%s\napps=%s\n' \
       "$ENABLED" "$BLOCKING" "$START" "$END" "$WORDS" "$APPS"
     printf 'method=%s\nhours=%s\nturning_off=%s\n' \
-      "$METHOD" "$HOURS" "$([ "$UNLOCK_AT$GO_SINCE" = 00 ] && echo no || echo yes)"
+      "$METHOD" "$HOURS" "$([ "$UNLOCK_AT" = 0 ] && echo no || echo yes)"
     printf 'go_user=%s\ngo_rank=%s\ngo_size=%s\n' "$GO_USER" "$GO_RANK" "$GO_SIZE"
     printf 'open=%s\n' "$(is_open && echo yes || echo no)"
     printf 'go_where=%s\njg_level=%s\n' "$GO_WHERE" "$JG_LEVEL"
@@ -1133,13 +1230,12 @@ Postpones left this week: $left of $NL_POSTPONES_PER_WEEK.
 $(price_of takes) $(unlock_price)."
     [ "$UNLOCK_AT" != 0 ] && summary="$summary
 ⏳ You asked to turn it off: that happens on $(nl_day_hm "$UNLOCK_AT")."
-    [ "$GO_SINCE" != 0 ] && summary="$summary
-⚫️⚪️ You're playing Go to open the lock, until $(nl_day_hm $(( GO_SINCE + NL_GO_HOURS * 3600 ))).${GO_NOTE:+
-$GO_NOTE}"
+    [ "$METHOD" = go ] && ! is_open && summary="$summary Night Lock notices a win by itself.${GO_NOTE:+
+⚫️⚪️ $GO_NOTE}"
   fi
   [ "$facts$summary" = "$LAST_STATUS" ] && [ -f "$NL_PUB/status" ] && return 0
-  printf '%s\n' "$facts" | nl_write "$NL_PUB/status" 644
   printf '%s\n' "$summary" | nl_write "$NL_PUB/summary.txt" 644
+  printf '%s\n' "$facts" | nl_write "$NL_PUB/status" 644   # last: it carries the answer the app waits for
   LAST_STATUS=$facts$summary
 }
 
@@ -1153,15 +1249,17 @@ setup_dirs() {
 one_pass() {
   load
   compute
+  [ -n "$FIRST" ] && ls_find_leftovers
   read_requests
   read_challenge_result
   finish_wait
-  finish_go
+  look_for_a_win
   compute
   enforce
   warnings
   save_state
   write_status
+  FIRST=""
 }
 
 setup_dirs
