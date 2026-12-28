@@ -344,12 +344,14 @@ game 2027-01-22T22:12:00Z; clear_fakes; at "2027-01-22 22:30"; pass
 check "winning opens the lock, with the internet back" '[ "$(status enabled)" = 1 ] && [ "$(status open)" = yes ] && [ "$(status blocking)" = 0 ] && ! model | grep -q "Night Lock" && model | grep -q "my own rule"'
 check "a cat congratulates you" 'dialogs | grep -q "You beat TestBot (15k, 13x13) at Go"'
 check "and says until when" 'grep -q "Night Lock is open until 01:30" "$NIGHTLOCK_FAKE/dialogs" && grep -q "open until Saturday 23 January at 01:30" "$PUB/summary.txt"'
+check "with a button to turn it off for good" 'dialogs | grep -q "|Turn it off for good|"'
 out=$(cli unlock); check "asking again while open changes nothing" 'grep -q "already open" <<< "$out" && [ "$(status turning_off)" = no ]'
 clear_fakes; at "2027-01-23 00:55"; pass; check "still open 3 hours minus a bit, no cat yet" '[ "$(status open)" = yes ] && [ -z "$(dialogs)" ]'
 at "2027-01-23 01:01"; pass; check "a cat 30 minutes before it closes again" 'dialogs | grep -q "at 01:30"'
 clear_fakes; at "2027-01-23 01:26"; pass; check "and 5 minutes before" 'dialogs | grep -q "At 01:30 the apps go offline"'
 at "2027-01-23 01:30"; pass
 check "after 3 hours it closes again by itself" '[ "$(status open)" = no ] && [ "$(status blocking)" = 1 ] && model | grep -q "no internet at night"'
+out=$(cli off); check "the button for good doesn't work while it's closed" 'grep -q "Win a game" <<< "$out" && [ "$(status enabled)" = 1 ]'
 out=$(cli on 21:30 06:30 5 Telegram); check "and its settings are fixed again" 'grep -q "already on" <<< "$out"'
 game 2027-01-23T04:45:00Z; at "2027-01-23 04:40"; cli unlock > /dev/null; clear_fakes; at "2027-01-23 05:00"; pass; clear_fakes
 at "2027-01-23 06:10"; pass; check "a win late in the night: open until morning, no false warning" '[ "$(status blocking)" = 0 ] && [ -z "$(dialogs)" ]'
@@ -419,6 +421,12 @@ cli on 21:30 06:30 justgo:9:Novice Telegram > /dev/null; cli keep > /dev/null; a
 saved "2027-01-25 22:05" Zed Amateur 1 9; at "2027-01-25 22:06"; pass
 check "a stronger level counts too, and 9x9 when chosen" '[ "$(status open)" = yes ] && grep -q "Beat Amateur (Just Go, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
 
+clear_fakes; out=$(cli off)
+check "while open, one click turns it off for good" '[ "$(status enabled)" = 0 ] && [ "$(status open)" = no ] && dialogs | grep -q "Night Lock is off"'
+cli on 21:30 06:30 justgo:9:Novice Telegram > /dev/null; at "2027-01-25 22:10"; cli unlock > /dev/null
+saved "2027-01-25 22:15" Zed Amateur 1 9; printf 'Turn it off for good\t\nOkay\t\n' > "$NIGHTLOCK_FAKE/answer"; at "2027-01-25 22:16"; pass; pass
+check "so does the button on the winning cat" '[ "$(status enabled)" = 0 ]'
+at "2027-01-26 22:00"; pass; check "and it doesn't come back" '[ "$(status enabled)" = 0 ] && [ "$(status blocking)" = 0 ]'
 # the levels themselves, straight from the reader: fine to be quick
 levels=$(bash -c '. bin/nightlock-lib.sh; echo "Amateur|${NL_JUSTGO_LEVELS#*Amateur|}"')
 for l in Qualified Experienced Proficient Semi-Pro Expert Master "Top Player" professional "Grand Master" Legend Novice Amateur; do

@@ -19,6 +19,7 @@ on run
 		set end of choices to "Add an app to the lock"
 		set method to runCli("get method")
 		if runCli("get open") is "yes" then
+			set end of choices to "Turn it off for good"
 			set end of choices to "Close the lock again now"
 			set end of choices to "Change the settings..."
 		else if runCli("get turning_off") is "yes" then
@@ -38,6 +39,10 @@ on run
 			catWindow(tryCli("postpone"), {"OK"})
 		else if picked starts with "Add" then
 			addApps()
+		else if picked starts with "Turn it off for good" then
+			-- A cat says it's off; only a refusal needs a window here.
+			set answer to tryCli("off")
+			if answer does not start with "Night Lock is off" then catWindow(answer, {"OK"})
 		else if picked starts with "Change" then
 			turnOn()
 		else if picked starts with "Keep" or picked starts with "Close" then
@@ -249,7 +254,7 @@ on askTurningOff()
 	set method to runCli("get method")
 	if method is "wait" then set usual to waitIt
 	if method is "go" then set usual to winIt
-	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it opens for " & hoursText(runCli("get go_open_hours")) & " once you beat the computer, on online-go.com or in Just Go. Then it closes again by itself.", {typeIt, waitIt, winIt}, usual)
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it opens for " & hoursText(runCli("get go_open_hours")) & " once you beat the computer, on online-go.com or in Just Go. Then it closes again by itself, unless you turn it off for good.", {typeIt, waitIt, winIt}, usual)
 	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))

@@ -19,6 +19,7 @@
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
 #   nightlock unlock                 turn the lock off: opens the words window, or starts the wait or the Go game
+#   nightlock off                    turn the lock off for good, while a win at Go has it open
 #   nightlock keep                   cancel the wait or the Go game, so the lock stays on;
 #                                    after a win at Go, close the lock again before its hours are over
 set -u
@@ -109,6 +110,7 @@ case $cmd in
     request "${lines[@]}" ;;
   postpone) request postpone ;;
   unlock) request unlock ;;
+  off) request off ;;
   keep) request keep ;;
   check-player) request check-player "go_user=${1-}" ;;
   just-go-levels) request just-go-levels ;;

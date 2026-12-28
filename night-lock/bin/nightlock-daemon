@@ -512,6 +512,14 @@ start_wait() {
   R="Night Lock turns off on $(nl_day_hm "$UNLOCK_AT"). ⏳🐱 Until then it keeps working every night. Changed your mind? Open Night Lock and choose \"Keep the lock\"."
 }
 
+# The button after a win at Go. Without it, the lock comes back by itself.
+do_off() {
+  if [ "$ENABLED" != 1 ]; then R="Night Lock is already off."; return; fi
+  if ! is_open; then R="The lock is closed, so this button doesn't work now. Win a game of Go first."; return; fi
+  turn_off "Turned off for good, after winning at Go." "You won it at Go."
+  R="Night Lock is off."
+}
+
 do_keep() {
   if is_open; then
     OPEN_UNTIL=0; WARN_TARGET=0; WARN_LEVEL=0; NIGHT_TARGET=0
@@ -629,6 +637,7 @@ read_requests() {
       add-app) do_add "$f" ;;
       postpone) do_postpone ;;
       unlock) do_unlock ;;
+      off) do_off ;;
       keep) do_keep ;;
       just-go-levels) do_just_go_levels ;;
       check-player) do_check_player "$f" ;;
@@ -729,6 +738,11 @@ user_active() {
   [[ $i =~ ^[0-9]+$ ]] && [ "$i" -lt "$NL_ACTIVE_SECONDS" ]
 }
 
+# A cat window's button asks like the app does.
+ui_request() { # COMMAND
+  printf '%s\n' "$1" | nl_write "$NL_REQ/.ui-$1" 644 && mv -f "$NL_REQ/.ui-$1" "$NL_REQ/$(nl_now)-ui.req"
+}
+
 # ui_show KIND [TEXT]: one cat window at a time, in the background.
 # ui_show KIND [TEXT] [LS_MODE]
 ui_show() {
@@ -775,10 +789,12 @@ It wakes up again in the morning." ;;
       msg="Night Lock is off. ☀️
 
 $text The apps stay awake at night now. Whenever you want your evenings back, open Night Lock and turn it on again. The cats will be here. 🐾" ;;
-    open) ic=cat-sun; main="Okay 🐱"
+    open) ic=cat-sun; main="Okay 🐱"; other="Turn it off for good"
       msg="$text Well played! 🎉
 
-Night Lock is open until $(nl_hm "$OPEN_UNTIL"). After that it closes again by itself, and the apps sleep at night as usual, from $START until $END. 🌙" ;;
+Night Lock is open until $(nl_hm "$OPEN_UNTIL"). After that it closes again by itself, and the apps sleep at night as usual, from $START until $END. 🌙
+
+Don't want it back? Click \"Turn it off for good\", here or in the Night Lock app." ;;
     closing) ic=cat-yawn; main="Saving now 💾"; wait=$(( NL_CLOSE_WARNING + 10 ))
       if [ "$lsmode" = 1 ]; then
         msg="Psst! 🐱 $text will close in $(( NL_CLOSE_WARNING / 60 )) minutes.
@@ -798,8 +814,8 @@ Then they sleep until $END, so your evening can follow Nature's rhythm. 🌙"
   (
     out=$(dialog "$t" "$msg" "$(icon "$ic")" "$main" "$other" "$wait" "")
     case $out in
-      Postpone*) printf 'postpone\n' | nl_write "$NL_REQ/.ui-postpone" 644 \
-                   && mv -f "$NL_REQ/.ui-postpone" "$NL_REQ/$(nl_now)-ui.req" ;;
+      Postpone*) ui_request postpone ;;
+      "Turn it off for good"*) ui_request off ;;
     esac
   ) &
   echo $! > "$UI_PID"
@@ -1095,7 +1111,7 @@ write_status() {
 Turn it on to put your browsers, chats and AI apps to sleep every night, so your body can follow Nature's rhythm."
   else
     if is_open; then
-      summary="You won at Go, so Night Lock is open until $(nl_day_hm "$OPEN_UNTIL"). 🎉 Then it closes again by itself: the apps sleep from $START until $END."
+      summary="You won at Go, so Night Lock is open until $(nl_day_hm "$OPEN_UNTIL"). 🎉 Then it closes again by itself, unless you turn it off for good before."
     elif [ "$BLOCKING" = 1 ]; then
       summary="It's night lock time until $END. 😴 Your apps are sleeping."
     elif [ "$EFF_E" != "$START_E" ]; then
