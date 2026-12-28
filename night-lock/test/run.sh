@@ -315,13 +315,14 @@ out=$(cli check-player me)
 check "finds the player" 'grep -q "Found Me on" <<< "$out"'
 out=$(cli check-player other)
 check "an unknown player is refused" 'grep -q "no player called" <<< "$out"'
-for o in go:99k:13:me go:15k:11:me go:15k:13:other go:x:13:me; do
+for o in go::11:me go:99k:13:me go:15k:11:me go:15k:13:other go:x:13:me; do
   out=$(cli on 21:30 06:30 "$o" Telegram); check "refuses $o" '[ "$(status enabled)" = 0 ]'
 done
 player 5 Me bot; out=$(cli on 21:30 06:30 go:15k:13:me Telegram)
 check "a bot's name is refused" 'grep -q "is a bot" <<< "$out" && [ "$(status enabled)" = 0 ]'
 player 77 Me ""; out=$(cli on 21:30 06:30 go:15k:13:me Telegram Safari)
 check "turns on with Go" '[ "$(status enabled)" = 1 ] && [ "$(status method)" = go ] && grep -q "winning a game of Go on online-go.com as Me" "$PUB/summary.txt"'
+check "the usual bot is amybot-beginner" '[ "$(bash bin/nightlock get go_bot)" = amybot-beginner ]'
 game 2027-01-22T09:00:00Z; at "2027-01-22 21:30"; pass
 check "at night the Go site is blocked too, until you ask" 'model | grep -q "no internet at night" && ! model | grep -q "online-go.com" && [ "$(status enabled)" = 1 ]'
 at "2027-01-22 21:40"; out=$(cli unlock)
@@ -342,7 +343,12 @@ check "a strange answer changes nothing" '[ "$(status enabled)" = 1 ]'
 game 2027-01-22T22:12:00Z; clear_fakes; at "2027-01-22 22:30"; pass
 check "winning turns the lock off, with the internet back" '[ "$(status enabled)" = 0 ] && ! model | grep -q "Night Lock" && model | grep -q "my own rule"'
 check "a cat congratulates you" 'dialogs | grep -q "You beat TestBot (15k, 13x13) at Go"'
-cli on 21:30 06:30 go:15k:13:me Telegram > /dev/null
+out=$(cli on 21:30 06:30 go::9:me Telegram)
+check "without a rank, the bot to beat is amybot-beginner" 'grep -q "against amybot-beginner, or any bot at least as strong (25k), on a 9x9 board or bigger" <<< "$out"'
+game 2027-01-23T00:15:00Z width=9 height=9 'players={"white":{"id":605979,"username":"amybot-beginner","ui_class":"bot","ranking":5}}'
+at "2027-01-23 00:10"; cli unlock > /dev/null; at "2027-01-23 01:00"; pass
+check "beating it turns the lock off" '[ "$(status enabled)" = 0 ] && grep -q "beating amybot-beginner (25k, 9x9)" "$T/home/Claude Projects/App Data/Night Lock/history.txt"'
+cli on 21:30 06:30 go::13:me Telegram > /dev/null
 at "2027-01-23 10:00"; cli unlock > /dev/null; rm -f "$NIGHTLOCK_FAKE/ogs-games.json"; clear_fakes
 at "2027-01-23 22:00"; pass
 check "after 12 hours without a win the lock stays on" '[ "$(status enabled)" = 1 ] && [ "$(status turning_off)" = no ] && dialogs | grep -q "12 hours to win"'

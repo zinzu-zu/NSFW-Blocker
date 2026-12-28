@@ -305,7 +305,9 @@ unlock_price() {
 go_rules() {
   local bigger=" or bigger"
   [ "$GO_SIZE" = 19 ] && bigger=""
-  echo "against a bot ranked $GO_RANK or stronger, on a ${GO_SIZE}x$GO_SIZE board$bigger, without handicap"
+  local who="a bot ranked $GO_RANK or stronger"
+  [ "$GO_RANK" = "$NL_DEFAULT_GO_RANK" ] && who="$NL_GO_BOT, or any bot at least as strong ($GO_RANK)"
+  echo "against $who, on a ${GO_SIZE}x$GO_SIZE board$bigger, without handicap"
 }
 
 # Looks a player up on online-go.com. Sets FOUND_ID and FOUND_NAME, or R to why not.

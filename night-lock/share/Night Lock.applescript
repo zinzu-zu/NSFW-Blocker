@@ -40,7 +40,7 @@ on run
 		else if method is "wait" then
 			catWindow(tryCli("unlock"), {"OK"})
 		else if method is "go" then
-			if catWindow(tryCli("unlock"), {"Close", "Open online-go.com"}) is "Open online-go.com" then open location "https://online-go.com/play"
+			if catWindow(tryCli("unlock"), {"Close", "Open the bot's page"}) is "Open the bot's page" then open location runCli("get go_bot_page")
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -193,13 +193,12 @@ on askGo()
 		if answer starts with "Found " then exit repeat
 		catWindow(answer, {"OK"})
 	end repeat
-	set rank to pickOne("How strong must the bot be, at least?" & return & return & "k is kyu: 25k is a beginner, 1k is strong. d is dan: stronger still. online-go.com shows each bot's rank.", {"25k", "20k", "18k", "15k", "12k", "10k", "8k", "5k", "3k", "1k", "1d", "3d", "5d"}, runCli("get go_rank"))
 	set boardSize to pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, runCli("get go_size"))
-	return "go:" & rank & ":" & boardSize & ":" & playerName
+	return "go::" & boardSize & ":" & playerName
 end askGo
 
 -- How turning the lock off will work. Returns what the helper's "on" takes:
--- "30" for words to type, "24h" for hours to wait, "go:15k:13:NAME" for a win at Go.
+-- "30" for words to type, "24h" for hours to wait, "go::13:NAME" for a win at Go.
 on askTurningOff()
 	set typeIt to "Type words"
 	set waitIt to "Wait some hours"
@@ -208,7 +207,7 @@ on askTurningOff()
 	set method to runCli("get method")
 	if method is "wait" then set usual to waitIt
 	if method is "go" then set usual to winIt
-	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it turns off once you beat a bot on online-go.com.", {typeIt, waitIt, winIt}, usual)
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it turns off once you beat " & runCli("get go_bot") & " on online-go.com.", {typeIt, waitIt, winIt}, usual)
 	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))
@@ -230,7 +229,7 @@ on turnOn()
 	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
 	set offRule to askTurningOff()
 	if offRule starts with "go:" then
-		set price to "win a game of Go against a bot on online-go.com. Only a game you start after asking counts, without handicap"
+		set price to "win a game of Go against " & runCli("get go_bot") & " on online-go.com. Only a game you start after asking counts, without handicap"
 	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else
