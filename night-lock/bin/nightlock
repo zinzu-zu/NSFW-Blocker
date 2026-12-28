@@ -13,7 +13,9 @@
 #                                    or go:25k:13:NAME (win at Go on online-go.com as NAME, against
 #                                    a bot of at least 25k, on a board of at least 13x13; leave the
 #                                    rank empty, go::13:NAME, for the usual bot)
+#                                    or justgo:13:LEVEL (win at Go in Just Go against that level or a stronger one)
 #   nightlock check-player NAME      says "Found ..." if online-go.com has this player, else why not
+#   nightlock just-go-levels         says "Levels: A|B" with the levels you've played in Just Go, else why not
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
 #   nightlock unlock                 turn the lock off: opens the words window, or starts the wait or the Go game
@@ -65,6 +67,11 @@ case $cmd in
       words) say "${v:-$NL_DEFAULT_WORDS}" ;;
       method) say "${v:-$NL_DEFAULT_METHOD}" ;;
       hours) say "${v:-$NL_DEFAULT_HOURS}" ;;
+      go_where) say "${v:-$NL_DEFAULT_GO_WHERE}" ;;
+      jg_level) say "${v:-$NL_DEFAULT_JUSTGO_LEVEL}" ;;
+      jg_size) # the board suggested for Just Go: the last one, if you played there
+        if [ "$(nl_get "$STATUS" go_where)" = justgo ]; then nl_get "$STATUS" go_size; else say "$NL_DEFAULT_JUSTGO_SIZE"; fi ;;
+      just_go_page) say "$NL_JUSTGO_PAGE" ;;
       go_bot) say "$NL_GO_BOT" ;;
       go_bot_page) say "$NL_GO_BOT_PAGE" ;;
       go_size) say "${v:-$NL_DEFAULT_GO_SIZE}" ;;
@@ -76,13 +83,16 @@ case $cmd in
     [[ ${1-} =~ $NL_RE_NUMBER ]] && [ "$1" -ge "$NL_MIN_WORDS" ] && [ "$1" -le "$NL_MAX_WORDS" ] ;;
   check-hours) nl_valid_hours "${1-}" ;;
   on)
-    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours, go::13:NAME for Go)"; exit 2; }
+    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours, go::13:NAME or justgo:13:LEVEL for Go)"; exit 2; }
     s=$(nl_norm_time "$1") || s=$1
     e=$(nl_norm_time "$2") || e=$2
     case $3 in
       go:*:*:*)
         rest=${3#go:}; rank=${rest%%:*}; rest=${rest#*:}
-        off=(method=go "go_rank=${rank:-$NL_DEFAULT_GO_RANK}" "go_size=${rest%%:*}" "go_user=${rest#*:}") ;;
+        off=(method=go go_where=ogs "go_rank=${rank:-$NL_DEFAULT_GO_RANK}" "go_size=${rest%%:*}" "go_user=${rest#*:}") ;;
+      justgo:*:*)
+        rest=${3#justgo:}
+        off=(method=go go_where=justgo "go_size=${rest%%:*}" "jg_level=${rest#*:}") ;;
       *h) off=(method=wait "hours=${3%h}") ;;
       *) off=(method=words "words=$3") ;;
     esac
@@ -99,5 +109,6 @@ case $cmd in
   unlock) request unlock ;;
   keep) request keep ;;
   check-player) request check-player "go_user=${1-}" ;;
+  just-go-levels) request just-go-levels ;;
   *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
 esac

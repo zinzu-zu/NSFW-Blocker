@@ -1,4 +1,5 @@
-// Night Lock: reads what online-go.com says about a player and their games.
+// Night Lock: reads what online-go.com says about a player and their games, and
+// the games Just Go (the Steam game) saves on this Mac.
 // On the Mac it runs as JavaScript for Automation, which comes with macOS:
 //   osascript -l JavaScript go-check.js user FILE NAME
 //       FILE is the answer to /api/v1/players?username=NAME. Prints "id<TAB>name".
@@ -8,7 +9,13 @@
 //       board of at least SIZE, that the player won. Prints one of:
 //         win<TAB>bot, rank and board   no<TAB>why the latest finished game doesn't count
 //         none                          no finished game yet
-// The tests run the same file with node. The answers come from the internet, so
+//   osascript -l JavaScript go-check.js justgo-levels FILE...
+//       FILEs are Just Go's saved games, oldest first. Prints "your name<TAB>A|B|C",
+//       the levels of the computer you've finished a game against, newest first.
+//   osascript -l JavaScript go-check.js justgo-win NAME LEVELS SIZE FILE...
+//       Looks for a game NAME won against one of LEVELS (A|B|C) on a board of at least SIZE.
+//       Prints the same answers as "win".
+// The tests run the same file with node. The answers come from outside, so
 // names are cleaned and only ever shown as plain text.
 //
 // RANK counts up from 0 = 30 kyu, as online-go.com does: 29 = 1 kyu, 30 = 1 dan.
@@ -99,10 +106,67 @@ function findWin(path, me, since, minRank, minSize) {
   return latest ? "no\t" + latest : "none";
 }
 
+// ---- Just Go ----------------------------------------------------------------
+var AGAINST_COMPUTER = 0;             // GameMode of a plain game against the computer (2 is the career, 3 a pro's game)
+var BLACK_WON = 1, WHITE_WON = 2;     // GameResult
+
+// A saved game is almost JSON: a pass is written as a bare $iref:12.
+function savedGame(path) {
+  var g = JSON.parse(readText(path).replace(/^\uFEFF/, "").replace(/^(\s*)(\$iref:\d+|-?NaN|-?Infinity)(,?\s*)$/gm, "$1null$3"));
+  if (!g || typeof g.BlackName !== "string" || typeof g.WhiteName !== "string") throw new Error("not a saved game: " + path);
+  g.black = clean(g.BlackName); g.white = clean(g.WhiteName);
+  return g;
+}
+
+// One file that can't be read doesn't stop the others; none readable is an error.
+function savedGames(paths) {
+  var games = [], problem = null;
+  paths.forEach(function (p) { try { games.push(savedGame(p)); } catch (e) { problem = e; } });
+  if (!games.length) throw problem || new Error("no saved games");
+  return games.filter(function (g) { return g.GameMode === AGAINST_COMPUTER; });
+}
+
+// The files don't say which side is you: you're the one who is in most games.
+function justGoLevels(paths) {
+  var games = savedGames(paths).reverse(), count = {}, levels = [];
+  games.forEach(function (g) { [g.black, g.white].forEach(function (n) { count["=" + n] = (count["=" + n] || 0) + 1; }); });
+  var names = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; });
+  if (names.length < 2 || count[names[0]] === count[names[1]]) throw new Error("can't tell which name is yours");
+  var me = names[0].slice(1);
+  games.forEach(function (g) {
+    var other = g.black === me ? g.white : g.white === me ? g.black : "";
+    if (other && other !== me && levels.indexOf(other) < 0) levels.push(other);
+  });
+  return me + "\t" + levels.join("|");
+}
+
+function justGoWhyNot(g, me, levels, minSize) {
+  var iAmBlack = g.black === me, level = iAmBlack ? g.white : g.black;
+  if (g.black === g.white || (!iAmBlack && g.white !== me) || levels.indexOf(level) < 0)
+    return { why: "it was " + g.black + " against " + g.white + ", not " + me + " against " + levels.join(" or ") };
+  if (g.GameResult !== (iAmBlack ? BLACK_WON : WHITE_WON)) return { why: level + " won that one" };
+  if (!(g.BoardSize >= minSize))
+    return { why: "your win against " + level + " was on a " + clean(g.BoardSize) + "x" + clean(g.BoardSize) + " board, which is too small" };
+  if (!g.Handicap || g.Handicap.$rlength !== 0) return { why: "there were handicap stones against " + level };
+  return { win: level + " (Just Go, " + g.BoardSize + "x" + g.BoardSize + ")" };
+}
+
+function justGoWin(me, levels, minSize, paths) {
+  var games = savedGames(paths).reverse(), latest = null;
+  for (var i = 0; i < games.length; i++) {
+    var r = justGoWhyNot(games[i], me, levels, minSize);
+    if (r.win) return "win\t" + r.win;
+    if (!latest) latest = r.why;
+  }
+  return latest ? "no\t" + latest : "none";
+}
+
 function run(argv) {
+  if (argv[0] === "justgo-levels") return justGoLevels(argv.slice(1));
+  if (argv[0] === "justgo-win") return justGoWin(argv[1], argv[2].split("|"), Number(argv[3]), argv.slice(4));
   if (argv[0] === "user") return findUser(argv[1], argv[2]);
   if (argv[0] === "win") return findWin(argv[1], Number(argv[2]), Number(argv[3]), Number(argv[4]), Number(argv[5]));
-  throw new Error("usage: go-check.js user|win ...");
+  throw new Error("usage: go-check.js user|win|justgo-levels|justgo-win ...");
 }
 
 if (typeof process !== "undefined" && typeof require !== "undefined" && require.main === module) {

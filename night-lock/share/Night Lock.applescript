@@ -40,7 +40,11 @@ on run
 		else if method is "wait" then
 			catWindow(tryCli("unlock"), {"OK"})
 		else if method is "go" then
-			if catWindow(tryCli("unlock"), {"Close", "Open the bot's page"}) is "Open the bot's page" then open location runCli("get go_bot_page")
+			if runCli("get go_where") is "justgo" then
+				if catWindow(tryCli("unlock"), {"Close", "Open Just Go"}) is "Open Just Go" then open location runCli("get just_go_page")
+			else
+				if catWindow(tryCli("unlock"), {"Close", "Open the bot's page"}) is "Open the bot's page" then open location runCli("get go_bot_page")
+			end if
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -184,7 +188,40 @@ on pickOne(thePrompt, theChoices, usual)
 	return item 1 of picked
 end pickOne
 
+on splitText(theText, separator)
+	set old to AppleScript's text item delimiters
+	set AppleScript's text item delimiters to separator
+	set parts to text items of theText
+	set AppleScript's text item delimiters to old
+	return parts
+end splitText
+
+on askBoard(usual)
+	return pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, usual)
+end askBoard
+
 on askGo()
+	set theSite to "online-go.com"
+	set theGame to "Just Go"
+	set usual to theSite
+	if runCli("get go_where") is "justgo" then set usual to theGame
+	repeat
+		set place to pickOne("Where do you want to play for it?" & return & return & "online-go.com: against " & runCli("get go_bot") & ". The site keeps the result, so it's the harder one to cheat." & return & return & "Just Go: the Steam game on this Mac, against a level you choose. Works without internet.", {theSite, theGame}, usual)
+		if place is theSite then return askOnlineGo()
+		set answer to tryCli("just-go-levels")
+		if answer starts with "Levels: " then return askJustGo(splitText(text 9 thru -1 of answer, "|"))
+		catWindow(answer, {"OK"})
+	end repeat
+end askGo
+
+on askJustGo(levels)
+	set usual to runCli("get jg_level")
+	if levels does not contain usual then set usual to item 1 of levels
+	set level to pickOne("Which level of the computer must you beat, at least?" & return & return & "Stronger levels count too. These are the levels you've played. For another one, finish a game against it first (resigning is fine).", levels, usual)
+	return "justgo:" & askBoard(runCli("get jg_size")) & ":" & level
+end askJustGo
+
+on askOnlineGo()
 	set playerName to runCli("get go_user")
 	repeat
 		activate
@@ -193,12 +230,12 @@ on askGo()
 		if answer starts with "Found " then exit repeat
 		catWindow(answer, {"OK"})
 	end repeat
-	set boardSize to pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, runCli("get go_size"))
-	return "go::" & boardSize & ":" & playerName
-end askGo
+	return "go::" & askBoard(runCli("get go_size")) & ":" & playerName
+end askOnlineGo
 
 -- How turning the lock off will work. Returns what the helper's "on" takes:
--- "30" for words to type, "24h" for hours to wait, "go::13:NAME" for a win at Go.
+-- "30" for words to type, "24h" for hours to wait, "go::13:NAME" or
+-- "justgo:13:LEVEL" for a win at Go.
 on askTurningOff()
 	set typeIt to "Type words"
 	set waitIt to "Wait some hours"
@@ -207,7 +244,7 @@ on askTurningOff()
 	set method to runCli("get method")
 	if method is "wait" then set usual to waitIt
 	if method is "go" then set usual to winIt
-	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it turns off once you beat " & runCli("get go_bot") & " on online-go.com.", {typeIt, waitIt, winIt}, usual)
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: you ask, and it turns off once you beat the computer, on online-go.com or in Just Go.", {typeIt, waitIt, winIt}, usual)
 	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))
@@ -230,6 +267,8 @@ on turnOn()
 	set offRule to askTurningOff()
 	if offRule starts with "go:" then
 		set price to "win a game of Go against " & runCli("get go_bot") & " on online-go.com. Only a game you start after asking counts, without handicap"
+	else if offRule starts with "justgo:" then
+		set price to "win a game of Go in Just Go against " & (item 3 of splitText(offRule, ":")) & " or stronger. Only a game that ends after asking counts, without handicap"
 	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else

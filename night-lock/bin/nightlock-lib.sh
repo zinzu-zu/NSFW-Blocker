@@ -14,6 +14,7 @@ NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them), wai
 NL_DEFAULT_HOURS=24             # hours to wait, when turning off works by waiting
 NL_MIN_HOURS=1
 NL_MAX_HOURS=168                # a week
+NL_DEFAULT_GO_WHERE=ogs         # where you play for it: ogs (online-go.com) or justgo (Just Go, from Steam)
 NL_GO_BOT="amybot-beginner"     # the bot to beat when turning off takes winning at Go (owner's choice)
 NL_GO_BOT_PAGE="https://online-go.com/player/605979/"
 NL_DEFAULT_GO_RANK=25k          # that bot's rank. Bots at least this strong count too, in case it's away
@@ -22,6 +23,15 @@ NL_GO_HOURS=12                  # how long you have to win after asking
 NL_GO_CHECK_SECONDS=30          # how often online-go.com is asked while you play
 NL_GO_TIMEOUT=8                 # longest one question to online-go.com may take
 NL_GO_SITE=online-go.com
+NL_JUSTGO_GAMES="Library/Application Support/com.Studio-Amateur.JustGo/RecentGames"   # in your home folder
+NL_DEFAULT_JUSTGO_LEVEL=Amateur # the weakest level that counts, and the smallest board (owner's choice)
+NL_DEFAULT_JUSTGO_SIZE=9
+# Just Go's levels, weakest first, as far as they're known. Levels after the chosen
+# one count too; a level missing here counts only when it's the chosen one itself.
+NL_JUSTGO_LEVELS="Beginner|Novice|Amateur|Legend"
+NL_JUSTGO_PAGE="steam://rungameid/1862520"   # starts Just Go
+NL_JUSTGO_MAX_BYTES=2000000     # a bigger "saved game" isn't one
+NL_JUSTGO_LOOK_BACK=60          # how many of the newest saved games are read to list the levels
 NL_POSTPONES_PER_WEEK=2         # weeks start on Monday
 NL_POSTPONE_MINUTES=60
 NL_WARN_FIRST=30                # minutes before the lock: first cat
@@ -98,6 +108,7 @@ nl_rank_number() { # 15k -> 15; fails on anything else
   if [ "${BASH_REMATCH[2]}" = k ]; then [ "$n" -ge 1 ] && [ "$n" -le 30 ] && echo $((30 - n))
   else [ "$n" -ge 1 ] && [ "$n" -le 9 ] && echo $((n + 29)); fi
 }
+nl_valid_go_where() { case $1 in ogs|justgo) return 0 ;; esac; return 1; }
 nl_valid_go_size() { case $1 in 9|13|19) return 0 ;; esac; return 1; }
 # A player's name: anything short on one line, minus characters that could confuse a file.
 nl_valid_player() {
