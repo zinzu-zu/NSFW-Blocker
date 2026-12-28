@@ -10,10 +10,30 @@ NL_DEFAULT_WORDS=30             # words to type to turn the lock off
 NL_DEFAULT_APPS="All browsers|Telegram|WhatsApp|Signal|Claude|ChatGPT"
 NL_MIN_WORDS=5
 NL_MAX_WORDS=300
-NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them) or wait (hours)
+NL_DEFAULT_METHOD=words         # how the lock turns off: words (type them), wait (hours) or go (win a game)
 NL_DEFAULT_HOURS=24             # hours to wait, when turning off works by waiting
 NL_MIN_HOURS=1
 NL_MAX_HOURS=168                # a week
+NL_GO_BOT="amybot-beginner"     # the bot to beat when turning off takes winning at Go (owner's choice)
+NL_GO_BOT_PAGE="https://online-go.com/player/605979/"
+NL_DEFAULT_GO_RANK=25k          # that bot's rank. Bots at least this strong count too, in case it's away
+NL_DEFAULT_GO_SIZE=9            # the smallest board that counts, on online-go.com and in Just Go: 9, 13 or 19
+NL_GO_OPEN_HOURS=3              # a win opens the lock until this long after the game; then it closes again
+NL_GO_LONGEST_HOURS=12          # a game on online-go.com that took longer doesn't count, so an almost-won one can't be kept for later
+NL_GO_CHECK_SECONDS=30          # how often Night Lock looks for a win
+NL_GO_AWAY_SECONDS=300          # how often online-go.com is asked while nobody uses the Mac
+NL_GO_TIMEOUT=8                 # longest one question to online-go.com may take
+NL_GO_SITE=online-go.com
+NL_OTHER_SITE=www.apple.com     # the install test checks that the night rules block this one
+NL_JUSTGO_GAMES="Library/Application Support/com.Studio-Amateur.JustGo/RecentGames"   # in your home folder
+NL_DEFAULT_JUSTGO_LEVEL=Amateur # the weakest level that counts, unless you pick a stronger one (owner's choice)
+# Just Go's levels, weakest first: from Amateur (10k) up to Legend (9p), as the owner
+# read them in the game. Levels after the chosen one count too; a level missing here
+# never counts. Capitals, spaces and hyphens don't matter.
+NL_JUSTGO_LEVELS="Beginner|Novice|Amateur|Qualified|Experienced|Proficient|Semi-pro|Expert|Master|Top player|Professional|Grand master|Legend"
+NL_JUSTGO_PAGE="steam://rungameid/1862520"   # starts Just Go
+NL_JUSTGO_MAX_BYTES=2000000     # a bigger "saved game" isn't one
+NL_JUSTGO_LOOK_BACK=60          # how many of the newest saved games are read to list the levels
 NL_POSTPONES_PER_WEEK=2         # weeks start on Monday
 NL_POSTPONE_MINUTES=60
 NL_WARN_FIRST=30                # minutes before the lock: first cat
@@ -53,6 +73,7 @@ NL_RE_TIME='^([01][0-9]|2[0-3]):[0-5][0-9]$'
 NL_RE_LOOSE_TIME='^([0-9]{1,2}):?([0-9]{2})$'
 NL_RE_APP="^[A-Za-z0-9 ._+&()'-]{1,60}\$"
 NL_RE_NUMBER='^[0-9]{1,4}$'
+NL_RE_RANK='^([0-9]{1,2})([kd])$'
 
 nl_valid_time() { [[ $1 =~ $NL_RE_TIME ]]; }
 
@@ -82,6 +103,37 @@ nl_valid_hours() { [[ $1 =~ $NL_RE_NUMBER ]] && [ "$((10#$1))" -ge "$NL_MIN_HOUR
 # nl_hours 1 -> "1 hour", nl_hours 24 -> "24 hours"
 nl_hours() { [ "$1" = 1 ] && echo "1 hour" || echo "$1 hours"; }
 
+# Ranks as online-go.com counts them: 30k = 0, 1k = 29, 1d = 30, 9d = 38.
+nl_rank_number() { # 15k -> 15; fails on anything else
+  [[ $1 =~ $NL_RE_RANK ]] || return 1
+  local n=$((10#${BASH_REMATCH[1]}))
+  if [ "${BASH_REMATCH[2]}" = k ]; then [ "$n" -ge 1 ] && [ "$n" -le 30 ] && echo $((30 - n))
+  else [ "$n" -ge 1 ] && [ "$n" -le 9 ] && echo $((n + 29)); fi
+}
+nl_valid_go_size() { case $1 in 9|13|19) return 0 ;; esac; return 1; }
+# A player's name: anything short on one line, minus characters that could confuse a file.
+nl_valid_player() {
+  [ -n "$1" ] && [ "${#1}" -le 60 ] || return 1
+  case $1 in *[[:cntrl:]]*|*'|'*|*'"'*|*'/'*|*"\\"*) return 1 ;; esac
+}
+
+# "Semi-Pro" and "semi pro" are the same level: semipro
+nl_level_key() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -d ' -'; }
+
+# LEVEL of Just Go and the stronger ones, A|B|C; fails when there's no such level.
+nl_levels_from() {
+  local rest="$NL_JUSTGO_LEVELS|" key
+  key=$(nl_level_key "$1")
+  while [ -n "$rest" ]; do
+    if [ "$(nl_level_key "${rest%%|*}")" = "$key" ]; then echo "${rest%|}"; return; fi
+    rest=${rest#*|}
+  done
+  return 1
+}
+nl_valid_jg_level() { case "|$(nl_levels_from "$NL_DEFAULT_JUSTGO_LEVEL")|" in *"|$1|"*) [ -n "$1" ] && [[ $1 != *"|"* ]] ;; *) return 1 ;; esac; }
+
+nl_capital() { printf '%s%s\n' "$(printf '%s' "$1" | cut -c1 | tr '[:lower:]' '[:upper:]')" "${1#?}"; }
+
 nl_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # key=value files: read one key (never sourced, so a file can't run code).
@@ -99,7 +151,7 @@ nl_get() { # FILE KEY [DEFAULT]
 nl_hm() { nl_fmt "$1" '%H:%M'; }
 
 # nl_day_hm EPOCH -> "Friday 25 December at 21:30"
-nl_day_hm() { nl_fmt "$1" '%A %d %B at %H:%M' | sed 's/ 0/ /'; }
+nl_day_hm() { nl_fmt "$1" '%A %d %B at %H:%M' | sed 's/^\([A-Za-z]*\) 0/\1 /'; }
 
 # Members of a group from apps.txt, one per line; an app outside every group
 # is itself.

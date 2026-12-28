@@ -5,7 +5,7 @@
 #   - the background part, which closes the apps you picked every night
 #     (runs as root, so it can't be switched off without an administrator)
 #   - the Night Lock app in /Applications, to turn the lock on, postpone it,
-#     add apps, or turn it off by typing random words or waiting
+#     add apps, or turn it off by typing random words, waiting or winning at Go
 # It needs an administrator once. Running it again updates Night Lock and keeps
 # your settings; the previous version goes to previous-builds.
 
@@ -59,17 +59,25 @@ fi
 
 # 4. Quick test: the background part answers.
 CLI="/Library/Application Support/Night Lock/bin/nightlock"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ -f "/Users/Shared/Night Lock/summary.txt" ] && break
+for _ in 1 2 3 4 5 6 7 8 9 10; do   # the first install makes the folder for requests a moment later
+  [ -d "/Users/Shared/Night Lock/requests" ] && break
   sleep 1
 done
 say ""
-if [ -f "/Users/Shared/Night Lock/summary.txt" ]; then
+answer=$("$CLI" ping)
+if [ "$answer" = "Night Lock is awake." ]; then
   say "✅ Test passed. Night Lock says:"
   say ""
   "$CLI" status | sed 's/^/   /'
+  if [ "$("$CLI" get enabled)$("$CLI" get method)" = 1go ]; then
+    say ""
+    say "A win at Go opens the lock. What Night Lock can see of your games:"
+    player=$("$CLI" get go_user)
+    if [ -n "$player" ]; then say "  • online-go.com: $("$CLI" check-player "$player")"; fi
+    say "  • Just Go: $("$CLI" just-go-levels | sed "s/^Levels: /Its saved games are there. Levels you've played: /; s/|/, /g")"
+  fi
 else
-  say "⚠️  The background part didn't answer. The reason may be in:"
+  say "⚠️  $answer The reason may be in:"
   say "   ~/Claude Projects/App Data/Logs/Night Lock.log"
   bye 1
 fi

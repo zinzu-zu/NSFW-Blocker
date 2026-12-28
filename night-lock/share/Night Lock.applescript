@@ -17,11 +17,17 @@ on run
 		set choices to {}
 		if runCli("get can_postpone") is "yes" then set end of choices to "Postpone tonight's lock by 1 hour"
 		set end of choices to "Add an app to the lock"
-		set waits to (runCli("get method") is "wait")
-		if runCli("get turning_off") is "yes" then
-			set end of choices to "Keep the lock (stop turning it off)"
-		else if waits then
+		set method to runCli("get method")
+		if runCli("get open") is "yes" then
+			set end of choices to "Turn it off for good"
+			set end of choices to "Close the lock again now"
+			set end of choices to "Change the settings..."
+		else if runCli("get turning_off") is "yes" then
+			set end of choices to "Keep the lock (never mind)"
+		else if method is "wait" then
 			set end of choices to "Turn the lock off (wait " & hoursText(runCli("get hours")) & ")"
+		else if method is "go" then
+			set end of choices to "Open the lock for " & hoursText(runCli("get go_open_hours")) & " (win a game of Go)"
 		else
 			set end of choices to "Turn the lock off (type the words)"
 		end if
@@ -33,10 +39,22 @@ on run
 			catWindow(tryCli("postpone"), {"OK"})
 		else if picked starts with "Add" then
 			addApps()
-		else if picked starts with "Keep" then
+		else if picked starts with "Turn it off for good" then
+			-- A cat says it's off; only a refusal needs a window here.
+			set answer to tryCli("off")
+			if answer does not start with "Night Lock is off" then catWindow(answer, {"OK"})
+		else if picked starts with "Change" then
+			turnOn()
+		else if picked starts with "Keep" or picked starts with "Close" then
 			catWindow(tryCli("keep"), {"OK"})
-		else if waits then
+		else if method is "wait" then
 			catWindow(tryCli("unlock"), {"OK"})
+		else if method is "go" then
+			set theButtons to {"Close", "Open Just Go"}
+			if runCli("get go_user") is not "" then set end of theButtons to "Open the bot's page"
+			set pressed to catWindow(tryCli("unlock"), theButtons)
+			if pressed is "Open Just Go" then open location runCli("get just_go_page")
+			if pressed is "Open the bot's page" then open location runCli("get go_bot_page")
 		else
 			-- The background job opens the words window by itself.
 			tryCli("unlock")
@@ -172,15 +190,64 @@ on askHours(defaultHours)
 	end repeat
 end askHours
 
+-- A list to pick one line from; Cancel stops the whole thing, as in the other windows.
+on pickOne(thePrompt, theChoices, usual)
+	activate
+	set picked to choose from list theChoices with title "Night Lock" with prompt thePrompt default items {usual} OK button name "Next" cancel button name "Cancel"
+	if picked is false then error number -128
+	return item 1 of picked
+end pickOne
+
+on splitText(theText, separator)
+	set old to AppleScript's text item delimiters
+	set AppleScript's text item delimiters to separator
+	set parts to text items of theText
+	set AppleScript's text item delimiters to old
+	return parts
+end splitText
+
+on askBoard(usual)
+	return pickOne("How big must the board be, at least?" & return & return & "9 is a quick game, 19 the full one.", {"9", "13", "19"}, usual)
+end askBoard
+
+-- One lock opens with a win on online-go.com or in Just Go, so ask about both.
+on askGo()
+	set playerName to askPlayer()
+	set board to askBoard(runCli("get go_size"))
+	set levels to paragraphs of runCli("just-go-choices")
+	set level to pickOne("In Just Go, which level must you beat, at least?" & return & return & "Stronger levels count too.", levels, runCli("get jg_level"))
+	return "go::" & board & ":" & level & ":" & playerName
+end askGo
+
+-- Your name on online-go.com, or empty to play only in Just Go.
+on askPlayer()
+	set playerName to runCli("get go_user")
+	repeat
+		activate
+		set playerName to text returned of (display dialog "A win on online-go.com or in Just Go opens the lock, whichever you play." & return & return & "What is your player name on online-go.com? Night Lock looks at this player's games to see that you won. No password needed. Leave it empty to play only in Just Go." with title "Night Lock" default answer playerName buttons {"Cancel", "Next"} default button 2 cancel button 1)
+		if playerName is "" then
+			set answer to tryCli("just-go-levels")
+			if answer starts with "Levels: " then return ""
+		else
+			set answer to tryCli("check-player " & quoted form of playerName)
+			if answer starts with "Found " then return playerName
+		end if
+		catWindow(answer, {"OK"})
+	end repeat
+end askPlayer
+
 -- How turning the lock off will work. Returns what the helper's "on" takes:
--- "30" for words to type, "24h" for hours to wait.
+-- "30" for words to type, "24h" for hours to wait, "go::9:Amateur:NAME" for a win at Go.
 on askTurningOff()
 	set typeIt to "Type words"
 	set waitIt to "Wait some hours"
+	set winIt to "Win a game of Go"
 	set usual to typeIt
-	if runCli("get method") is "wait" then set usual to waitIt
-	activate
-	set b to button returned of (display dialog "What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." with title "Night Lock" buttons {"Cancel", waitIt, typeIt} default button usual cancel button "Cancel")
+	set method to runCli("get method")
+	if method is "wait" then set usual to waitIt
+	if method is "go" then set usual to winIt
+	set b to pickOne("What should it take to turn the lock off?" & return & return & "Type words: you type random words, and it turns off right away." & return & return & "Wait some hours: you ask, and it only turns off after the hours you choose." & return & return & "Win a game of Go: whenever you beat the computer, on online-go.com or in Just Go, the lock opens for " & hoursText(runCli("get go_open_hours")) & ". Then it closes again by itself, unless you turn it off for good.", {typeIt, waitIt, winIt}, usual)
+	if b is winIt then return askGo()
 	if b is waitIt then return askHours(runCli("get hours")) & "h"
 	return askWords(runCli("get words"))
 end askTurningOff
@@ -200,12 +267,18 @@ on turnOn()
 	set startTime to askTime("When should the lock start each night? Use 24-hour time, like 21:30.", runCli("get start"))
 	set endTime to askTime("When should it end in the morning? For example 06:30.", runCli("get end"))
 	set offRule to askTurningOff()
-	if offRule ends with "h" then
+	set priceStart to "To turn it off, you'll have to "
+	if offRule starts with "go:" then set priceStart to "To open it for " & hoursText(runCli("get go_open_hours")) & ", you'll have to "
+	if offRule starts with "go:" then
+		set price to "win a game of Go without handicap, "
+		if offRule does not end with ":" then set price to price & "against " & runCli("get go_bot") & " on online-go.com or "
+		set price to price & "against " & (item 4 of splitText(offRule, ":")) & " or stronger in Just Go"
+	else if offRule ends with "h" then
 		set price to "ask, and then wait " & hoursText(text 1 thru -2 of offRule)
 	else
 		set price to "type " & offRule & " random words"
 	end if
-	set msg to "Ready?" & return & return & "Every night from " & startTime & " to " & endTime & ", these apps sleep: " & joinList(names) & "." & return & return & "You can postpone the lock by an hour twice a week. To turn it off, you'll have to " & price & "."
+	set msg to "Ready?" & return & return & "Every night from " & startTime & " to " & endTime & ", these apps sleep: " & joinList(names) & "." & return & return & "You can postpone the lock by an hour twice a week. " & priceStart & price & "."
 	if catWindow(msg, {"Cancel", "Turn it on"}) is "Turn it on" then
 		catWindow(tryCli("on " & quoted form of startTime & " " & quoted form of endTime & " " & quoted form of offRule & quotedList(names)), {"OK"})
 	end if

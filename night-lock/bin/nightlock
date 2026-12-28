@@ -9,18 +9,29 @@
 #   nightlock check-words N          fails unless N is an allowed number of words
 #   nightlock check-hours N          fails unless N is an allowed number of hours to wait
 #   nightlock on START END OFF APP...   turn the lock on with these settings; OFF is what
-#                                    turning it off takes: 30 (words to type) or 24h (hours to wait)
+#                                    turning it off takes: 30 (words to type), 24h (hours to wait)
+#                                    or go:25k:9:Amateur:NAME (win at Go, on a board of at least 9x9:
+#                                    on online-go.com as NAME against a bot of at least 25k, or in
+#                                    Just Go against at least level Amateur. Leave the rank empty,
+#                                    go::9:Amateur:NAME, for the usual bot, and the name for only Just Go)
+#   nightlock check-player NAME      says "Found ..." if online-go.com has this player, else why not
+#   nightlock ping                   asks the background job if it's there (the installer's test)
+#   nightlock just-go-levels         says "Levels: A|B" with the levels you've played in Just Go, else why not
+#   nightlock just-go-choices        the levels of Just Go you can ask for, weakest first
 #   nightlock add APP...             add apps to the lock (allowed while it's on)
 #   nightlock postpone               postpone tonight's lock by an hour
-#   nightlock unlock                 turn the lock off: opens the words window, or starts the wait
-#   nightlock keep                   cancel the wait, so the lock stays on
+#   nightlock unlock                 turn the lock off: opens the words window or starts the wait;
+#                                    with Go, says which win opens the lock
+#   nightlock off                    turn the lock off for good, while a win at Go has it open
+#   nightlock keep                   cancel the wait, so the lock stays on; after a win at Go,
+#                                    close the lock again before its hours are over
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=bin/nightlock-lib.sh
 . "$HERE/nightlock-lib.sh"
 
 STATUS="$NL_PUB/status"
-WAIT=${NIGHTLOCK_WAIT:-15}   # seconds to wait for the background job's answer
+WAIT=${NIGHTLOCK_WAIT:-30}   # seconds to wait for the background job's answer
 
 say() { printf '%s\n' "$*"; }
 
@@ -36,11 +47,11 @@ request() {
     say "Night Lock couldn't hand over the request."; return 1
   fi
   i=0
-  while [ "$i" -lt $(( WAIT * 2 )) ]; do
+  while [ "$i" -lt $(( WAIT * 5 )) ]; do
     if [ "$(nl_get "$STATUS" result_id)" = "$id" ]; then
       nl_get "$STATUS" result_text; return 0
     fi
-    sleep 0.5; i=$((i + 1))
+    sleep 0.2; i=$((i + 1))
   done
   say "Night Lock's background part didn't answer. Run \"Install Night Lock.command\" again to restart it."
   return 1
@@ -61,6 +72,12 @@ case $cmd in
       words) say "${v:-$NL_DEFAULT_WORDS}" ;;
       method) say "${v:-$NL_DEFAULT_METHOD}" ;;
       hours) say "${v:-$NL_DEFAULT_HOURS}" ;;
+      go_open_hours) say "$NL_GO_OPEN_HOURS" ;;
+      jg_level) say "${v:-$NL_DEFAULT_JUSTGO_LEVEL}" ;;
+      just_go_page) say "$NL_JUSTGO_PAGE" ;;
+      go_bot) say "$NL_GO_BOT" ;;
+      go_bot_page) say "$NL_GO_BOT_PAGE" ;;
+      go_size) say "${v:-$NL_DEFAULT_GO_SIZE}" ;;
       *) say "$v" ;;
     esac ;;
   groups) nl_groups ;;
@@ -69,10 +86,13 @@ case $cmd in
     [[ ${1-} =~ $NL_RE_NUMBER ]] && [ "$1" -ge "$NL_MIN_WORDS" ] && [ "$1" -le "$NL_MAX_WORDS" ] ;;
   check-hours) nl_valid_hours "${1-}" ;;
   on)
-    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours)"; exit 2; }
+    [ $# -ge 4 ] || { say "usage: nightlock on START END OFF APP...   (OFF: 30 for words, 24h for hours, go::9:Amateur:NAME for Go)"; exit 2; }
     s=$(nl_norm_time "$1") || s=$1
     e=$(nl_norm_time "$2") || e=$2
     case $3 in
+      go:*:*:*:*)
+        rest=${3#go:}; rank=${rest%%:*}; rest=${rest#*:}; size=${rest%%:*}; rest=${rest#*:}
+        off=(method=go "go_rank=${rank:-$NL_DEFAULT_GO_RANK}" "go_size=$size" "jg_level=${rest%%:*}" "go_user=${rest#*:}") ;;
       *h) off=(method=wait "hours=${3%h}") ;;
       *) off=(method=words "words=$3") ;;
     esac
@@ -87,6 +107,11 @@ case $cmd in
     request "${lines[@]}" ;;
   postpone) request postpone ;;
   unlock) request unlock ;;
+  off) request off ;;
   keep) request keep ;;
+  check-player) request check-player "go_user=${1-}" ;;
+  just-go-levels) request just-go-levels ;;
+  just-go-choices) nl_levels_from "$NL_DEFAULT_JUSTGO_LEVEL" | tr '|' '\n' ;;
+  ping) request ping ;;
   *) say "Unknown command: $cmd (see the top of this file)"; exit 2 ;;
 esac
