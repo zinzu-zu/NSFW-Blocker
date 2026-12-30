@@ -13,8 +13,9 @@ import java.util.TreeSet;
 /**
  * Tests for the parts of Feed Guard that don't need a phone: reading the
  * address bar, the add-on's marker, the cover decision, the app rules (with
- * "Only apps on the list"), when colour is allowed, the accessibility
- * services list, banking mode, signature pins and the morning news block.
+ * "Only apps on the list"), when colour is allowed and when the screen
+ * switches, the accessibility services list, banking mode, signature pins and
+ * the morning news block.
  * Run with test/run.sh. No test framework, so it runs on a plain JDK.
  */
 public final class LogicTest {
@@ -29,6 +30,7 @@ public final class LogicTest {
         listRule();
         reinstalls();
         colourRules();
+        colourSwitches();
         serviceList();
         bankServices();
         bankRules();
@@ -486,8 +488,22 @@ public final class LogicTest {
         return new ColorRules.Win(kind, null, area);
     }
 
+    static final String GBOARD = "com.google.android.inputmethod.latin";
+
+    static int look(ColorRules.Win... windows) {
+        return ColorRules.look(new ArrayList<>(Arrays.asList(windows)), SCREEN, MAPS, GBOARD);
+    }
+
     static boolean colour(ColorRules.Win... windows) {
-        return ColorRules.colourAllowed(new ArrayList<>(Arrays.asList(windows)), SCREEN, MAPS);
+        return look(windows) == ColorRules.COLOUR;
+    }
+
+    static boolean gray(ColorRules.Win... windows) {
+        return look(windows) == ColorRules.GRAY;
+    }
+
+    static boolean keep(ColorRules.Win... windows) {
+        return look(windows) == ColorRules.KEEP;
     }
 
     static void colourRules() {
@@ -496,29 +512,38 @@ public final class LogicTest {
         check("Maps alone: colour", colour(app("com.google.android.apps.maps"), statusBar, navBar));
         check("CoMaps alone: colour", colour(app("app.comaps.google"), statusBar));
         check("Organic Maps alone: colour", colour(app("app.organicmaps")));
-        check("WhatsApp: black and white", !colour(app("com.whatsapp"), statusBar, navBar));
+        check("WhatsApp: black and white", gray(app("com.whatsapp"), statusBar, navBar));
         check("home screen with Maps in a corner: black and white",
-                !colour(new ColorRules.Win(ColorRules.APP, "com.google.android.apps.maps", SCREEN / 9),
+                gray(new ColorRules.Win(ColorRules.APP, "com.google.android.apps.maps", SCREEN / 9),
                         app("com.google.android.apps.nexuslauncher")));
-        check("Maps next to WhatsApp: black and white", !colour(app("com.google.android.apps.maps"), app("com.whatsapp")));
+        check("Maps next to WhatsApp: black and white", gray(app("com.google.android.apps.maps"), app("com.whatsapp")));
         check("Maps next to CoMaps: colour", colour(app("com.google.android.apps.maps"), app("app.comaps.fdroid")));
-        check("keyboard over Maps: black and white",
-                !colour(app("com.google.android.apps.maps"), win(ColorRules.KEYBOARD, SCREEN / 3)));
-        check("shade over Maps: black and white", !colour(app("com.google.android.apps.maps"), win(ColorRules.SYSTEM, SCREEN)));
+        ColorRules.Win keyboard = win(ColorRules.KEYBOARD, SCREEN / 3);
+        check("keyboard over Maps: no switch", keep(app("com.google.android.apps.maps"), keyboard, statusBar));
+        check("keyboard and its own pop-up over Maps: no switch",
+                keep(app("com.google.android.apps.maps"), keyboard, new ColorRules.Win(ColorRules.APP, GBOARD, 200L * 200)));
+        check("keyboard filling a phone held sideways: no switch", keep(win(ColorRules.KEYBOARD, SCREEN), navBar));
+        check("keyboard over WhatsApp: black and white", gray(app("com.whatsapp"), keyboard));
+        check("shade over Maps and the keyboard: black and white",
+                gray(app("com.google.android.apps.maps"), keyboard, win(ColorRules.SYSTEM, SCREEN)));
+        check("keyboard in use unknown: its pop-up is another app", ColorRules.look(Arrays.asList(
+                app("com.google.android.apps.maps"), app(GBOARD)), SCREEN, MAPS, null) == ColorRules.GRAY);
+        check("shade over Maps: black and white", gray(app("com.google.android.apps.maps"), win(ColorRules.SYSTEM, SCREEN)));
         check("half-screen overlay: black and white",
-                !colour(app("com.google.android.apps.maps"), win(ColorRules.SYSTEM, SCREEN / 2)));
+                gray(app("com.google.android.apps.maps"), win(ColorRules.SYSTEM, SCREEN / 2)));
         check("small chat bubble: still colour",
                 colour(app("com.google.android.apps.maps"), win(ColorRules.SYSTEM, 200L * 200)));
         check("Feed Guard's cover ignored", colour(app("com.google.android.apps.maps"), win(ColorRules.IGNORED, SCREEN)));
-        check("lock screen: black and white", !colour(win(ColorRules.SYSTEM, SCREEN)));
-        check("app unreadable: black and white", !colour(new ColorRules.Win(ColorRules.APP, null, SCREEN)));
-        check("nothing on screen: black and white", !colour());
-        check("windows unreadable: black and white", !ColorRules.colourAllowed(null, SCREEN, MAPS));
+        check("lock screen: black and white", gray(win(ColorRules.SYSTEM, SCREEN)));
+        check("app unreadable: black and white", gray(new ColorRules.Win(ColorRules.APP, null, SCREEN)));
+        check("nothing on screen: black and white", gray());
+        check("windows unreadable: black and white", ColorRules.look(null, SCREEN, MAPS, GBOARD) == ColorRules.GRAY);
         check("no colour apps: black and white",
-                !ColorRules.colourAllowed(Collections.singletonList(app("com.google.android.apps.maps")), SCREEN,
-                        Collections.<String>emptySet()));
+                ColorRules.look(Collections.singletonList(app("com.google.android.apps.maps")), SCREEN,
+                        Collections.<String>emptySet(), GBOARD) == ColorRules.GRAY);
         check("screen size unknown: black and white",
-                !ColorRules.colourAllowed(Collections.singletonList(app("com.google.android.apps.maps")), 0, MAPS));
+                ColorRules.look(Collections.singletonList(app("com.google.android.apps.maps")), 0, MAPS, GBOARD)
+                        == ColorRules.GRAY);
 
         eq("colour apps unset: maps", MAPS, ColorRules.colourApps(null));
         check("default includes Google Maps", MAPS.contains("com.google.android.apps.maps"));
@@ -528,6 +553,91 @@ public final class LogicTest {
         eq("colour apps \"none\": none", Collections.<String>emptySet(), ColorRules.colourApps(" None "));
         eq("colour apps set", set("net.osmand", "com.google.android.apps.maps"),
                 ColorRules.colourApps("net.osmand, com.google.android.apps.maps"));
+    }
+
+    /**
+     * A phone with a map open, on which every switch makes something close and
+     * open again: the keyboard, as Gboard does, or the app itself. The times fit a
+     * screen recording of the bug, where the keyboard started over 30 times in 22 s.
+     */
+    static final class FakePhone {
+        final ColorDecision decision = new ColorDecision();
+        boolean typing;
+        boolean appStartsOver;
+        int switches;
+        private long now = 1_000_000;
+        private long goneFrom, backAt;
+
+        void run(long ms) {
+            for (long end = now + ms; now < end; now += 10) {
+                boolean gone = now >= goneFrom && now < backAt;
+                List<ColorRules.Win> windows = new ArrayList<>();
+                if (!(appStartsOver && gone)) windows.add(app("com.google.android.apps.maps"));
+                if (typing && !gone) windows.add(win(ColorRules.KEYBOARD, SCREEN / 3));
+                boolean before = decision.colour();
+                decision.decide(ColorRules.look(windows, SCREEN, MAPS, GBOARD), now);
+                if (decision.colour() == before) continue;
+                switches++;
+                goneFrom = gone ? now : now + 350;
+                backAt = now + 800;
+            }
+        }
+    }
+
+    static void colourSwitches() {
+        ColorDecision d = new ColorDecision();
+        check("starts in black and white", !d.colour());
+        eq("a map just opened: look again once it settled", 300L, d.decide(ColorRules.COLOUR, 1000));
+        check("a map just opened: not yet", !d.colour());
+        d.decide(ColorRules.GRAY, 1200);
+        d.decide(ColorRules.COLOUR, 1250);
+        d.decide(ColorRules.COLOUR, 1500);
+        check("a map interrupted before it settled: starts counting again", !d.colour());
+        eq("in colour: keep looking", 2000L, d.decide(ColorRules.COLOUR, 1550));
+        check("a map that settled: colour", d.colour());
+        d.decide(ColorRules.GRAY, 9000);
+        check("another app: black and white at once", !d.colour());
+
+        FakePhone p = new FakePhone();
+        p.run(5_000);
+        check("map: colour", p.decision.colour());
+        eq("map: one switch", 1, p.switches);
+        p.typing = true;
+        p.run(25_000);
+        eq("typing in a map: the screen never switches", 1, p.switches);
+        check("typing in a map: still colour", p.decision.colour());
+        p.typing = false;
+        p.run(5_000);
+        eq("keyboard closed again: no switch either", 1, p.switches);
+
+        p = new FakePhone();
+        p.typing = true;
+        p.run(10_000);
+        eq("map opened with its keyboard: no switch while it's open", 0, p.switches);
+        p.typing = false;
+        p.run(1_000);
+        check("map opened with its keyboard: colour once it closes", p.decision.colour());
+        eq("map opened with its keyboard: one switch", 1, p.switches);
+
+        p = new FakePhone();
+        p.appStartsOver = true;
+        p.run(6_000);
+        check("app that starts over on a switch: rests in black and white", !p.decision.colour());
+        p.run(54_000);
+        check("app that starts over on a switch: a try every 10 s at most (" + p.switches + " switches in a minute)",
+                p.switches <= 20);
+
+        d = new ColorDecision();
+        long now = 1000;
+        boolean always = true;
+        for (int i = 0; i < 10; i++) {
+            d.decide(ColorRules.COLOUR, now);
+            d.decide(ColorRules.COLOUR, now += 300);
+            always &= d.colour();
+            d.decide(ColorRules.GRAY, now += 3000);
+            now += 500;
+        }
+        check("in and out of a map every few seconds: colour each time", always);
     }
 
     // --- Accessibility services list ----------------------------------------

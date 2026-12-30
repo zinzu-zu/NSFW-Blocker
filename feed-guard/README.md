@@ -27,7 +27,8 @@ It never lifts a pause it didn't make, so it can't undo a pause set in OwnDroid 
 
 These need the **secure settings permission** (`WRITE_SECURE_SETTINGS`), which only adb can give. Feed Guard uses it for two settings and nothing else: colour correction, and the list of switched-on accessibility services, where it touches only its own entry and, for banking mode (0.3.0), Watch Limit's.
 
-- **Black and white.** Feed Guard sets Android's colour correction to Grayscale and puts it back within a moment if anything changes it: the Quick Settings tile, the accessibility shortcut, Settings. Colour comes back only while nothing but a colour app is on screen, by default Google Maps, CoMaps or Organic Maps. Open the keyboard, pull down the shade, lock the phone or switch to any other app, and it's black and white again. When in doubt it chooses black and white. On by default once the permission is there.
+- **Black and white.** Feed Guard sets Android's colour correction to Grayscale and puts it back within a moment if anything changes it: the Quick Settings tile, the accessibility shortcut, Settings. Colour comes back only while nothing but a colour app is on screen, by default Google Maps, CoMaps or Organic Maps. Pull down the shade, lock the phone or switch to any other app, and it's black and white again. When in doubt it chooses black and white. On by default once the permission is there.
+- **The keyboard doesn't switch anything (0.4.8).** Each switch between colour and black and white makes Android close and reopen the keyboard. 0.4.7 and earlier went black and white when the keyboard opened, so in a map's search box the switch closed the keyboard, the map without it got its colour back, that closed the keyboard again, and so on, up to 30 times in 22 seconds. Now the screen stays as it is while the keyboard is open in a colour app: in colour if the map was, black and white if the keyboard was there first. If something else makes colour come and go three times in a row, within 2 seconds each time, colour waits 10 seconds before the next try.
 - **Allowlist mode ("only apps on your list").** Off by default, which is blocklist mode: any app runs except other browsers, the Instagram and Reddit apps and the blocklist (`blocked_apps`). Turned on, it pauses every app with an icon in the app drawer and every app you installed yourself, unless it's on your list. The phone's basics are never paused: calls, texts, contacts, the clock, the keyboard, the file picker, settings, emergency info, OwnDroid and Watch Limit. Unlike the browser rule, this one keeps re-pausing: an app unpaused in OwnDroid, or by Watch Limit, is paused again within a second. A newly installed app is paused as soon as it's installed, so sideloading something doesn't get it past the list.
 - **The list is pinned to signatures.** For each listed app you installed yourself, Feed Guard remembers the certificate it was signed with. If that app is later replaced by one with the same name but a different signer, such as a browser repackaged as `com.whatsapp`, it doesn't count as listed. To accept a new copy, take it off the list, save, and put it back.
 - **Switching it off doesn't stick.** If its accessibility access is switched off, Feed Guard switches it straight back on, and checks again a few seconds later and every 15 minutes. Without the permission it falls back to the old dead-man switch and pauses Firefox.
@@ -67,10 +68,12 @@ Do this during the OwnDroid setup in the "Tighter Android lock" guide. **Install
 
 1. **Install it from your Mac**, while USB debugging is still on, and give it the secure settings permission:
    ```
-   adb install -r FeedGuard-0.4.3.apk
+   adb install -r FeedGuard-0.4.8.apk
    adb shell pm grant io.github.zinzuzu.feedguard android.permission.WRITE_SECURE_SETTINGS
    ```
    Installing over adb avoids Android's "restricted setting" block on accessibility for downloaded apps, and Google's sideloading checks. The screen turns black and white once step 2 below is done.
+
+   **Update it over adb too, or with the phone kit.** Don't open a newer APK on the phone itself: Android 15 and newer then counts Feed Guard as a downloaded app and switches its accessibility access off.
 2. **Turn it on.** Open Feed Guard, tap **Open accessibility settings**, choose **Feed Guard** and turn it on. Allow notifications when it asks.
 3. **Settings › Apps › Feed Guard:** turn off **Pause app activity if unused**.
 4. **In OwnDroid:**
@@ -78,7 +81,7 @@ Do this during the OwnDroid setup in the "Tighter Android lock" guide. **Install
    - **Applications**: open Feed Guard and turn on **Block uninstall** and **Disable user control**. Do the same for **Firefox**, so it can't be uninstalled or have its data cleared, either of which would remove the add-on.
 5. **Make Firefox your default browser** (Settings › Apps › Default apps › Browser), so links from other apps open in Firefox rather than in a paused browser.
 6. **Arm it.** Once Firefox has add-on version 1.2.0 or newer, open instagram.com in Firefox. Feed Guard says "Feed Guard is on" and the status screen shows **Add-on check: Active**.
-7. **Test it.** On instagram.com, turn the add-on off in Firefox's menu › Extensions. Within a few seconds the page is covered. Turn the add-on back on. Then turn Feed Guard off in Accessibility settings: it should switch itself back on within a second or two. Try the Color correction tile in Quick Settings: the screen stays black and white. Open Google Maps: it's in colour; open the keyboard in it and it's black and white again.
+7. **Test it.** On instagram.com, turn the add-on off in Firefox's menu › Extensions. Within a few seconds the page is covered. Turn the add-on back on. Then turn Feed Guard off in Accessibility settings: it should switch itself back on within a second or two. Try the Color correction tile in Quick Settings: the screen stays black and white. Open Google Maps: it's in colour, and stays in colour while you type in its search box. Pull down the shade and it's black and white again.
 
 ### Settings, in OwnDroid
 
@@ -140,7 +143,7 @@ The signing key isn't in this repo, and must never be. Android lets anyone holdi
 | `CoverDecision.java` | Decides when to cover: grace period, loading, memory, arming |
 | `UrlText.java`, `MarkerText.java` | Read the address and the marker |
 | `AppGate.java`, `AppRules.java`, `Pins.java` | Which apps to pause (browser rule, list rule, news rule, the basics), signature pins, and pausing through OwnDroid |
-| `ColorGuard.java`, `ColorRules.java` | Black and white, and when maps may show colour |
+| `ColorGuard.java`, `ColorRules.java`, `ColorDecision.java` | Black and white, which screens may show colour, and when to switch |
 | `NewsRules.java`, `NewsBlock.java` | Morning news block: its settings and site list, when an unlock is waking up, and counting its time across restarts |
 | `SecureSettings.java`, `ServiceList.java` | The only two settings the secure settings permission is used for: colour correction and the switched-on accessibility services |
 | `BankRules.java`, `BankMode.java` | Banking mode: which apps are bank apps, how long it lasts, and switching the guards off and back on in a safe order |

@@ -208,9 +208,8 @@ final class AppGate {
         addIfSet(out, defaultHome(pm));
         addIfSet(out, defaultDialer(c));
         addIfSet(out, defaultSms(c));
+        addIfSet(out, defaultKeyboard(c));
         try {
-            addIfSet(out, ServiceList.packageOf(
-                    Settings.Secure.getString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD)));
             InputMethodManager imm = c.getSystemService(InputMethodManager.class);
             if (imm != null) {
                 for (InputMethodInfo imi : imm.getEnabledInputMethodList()) {
@@ -263,6 +262,16 @@ final class AppGate {
     private static String defaultSms(Context c) {
         try {
             return Telephony.Sms.getDefaultSmsPackage(c);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** The keyboard in use; null if unknown. */
+    static String defaultKeyboard(Context c) {
+        try {
+            return ServiceList.packageOf(
+                    Settings.Secure.getString(c.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
         } catch (RuntimeException e) {
             return null;
         }
