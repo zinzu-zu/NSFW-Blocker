@@ -27,10 +27,6 @@ import java.util.List;
  * white without the maps exception (enforceAlone).
  */
 final class ColorGuard {
-    /** Colour comes back only after the screen has shown just colour apps this long. */
-    private static final long SETTLE_MS = 300;
-    /** While in colour, look again this often, in case a window change was missed. */
-    private static final long COLOUR_RECHECK_MS = 2000;
     /** After a window change, let the windows settle this long. */
     private static final long WINDOW_DELAY_MS = 50;
 
@@ -42,7 +38,8 @@ final class ColorGuard {
     /** Set by stop(); after that no colour is let back, even by a check already running. */
     private boolean stopped;
     private long dueAt = Long.MAX_VALUE;
-    private long colourSince = -1;
+    /** Only used on the background thread. */
+    private ColorDecision decision = new ColorDecision();
 
     private final Runnable evaluate = new Runnable() {
         @Override public void run() { evaluate(); }
@@ -115,7 +112,7 @@ final class ColorGuard {
             evaluateNow();
         } catch (RuntimeException e) {
             Log.e(Guard.TAG, "colour check failed", e);
-            colourSince = -1;
+            decision = new ColorDecision();
             SecureSettings.setGray(service, true);
         }
     }
@@ -124,29 +121,18 @@ final class ColorGuard {
         Config cfg = config;
         if (cfg == null || !SecureSettings.granted(service)) return;
         if (!cfg.grayscale) {
-            colourSince = -1;
+            decision = new ColorDecision();
             SecureSettings.releaseGray(service);
             return;
         }
-        boolean colour = !cfg.colourApps.isEmpty()
-                && ColorRules.colourAllowed(windows(), screenArea(), cfg.colourApps);
-        if (!colour) {
-            colourSince = -1;
-            SecureSettings.setGray(service, true);
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (colourSince < 0) colourSince = now;
-        long wait = SETTLE_MS - (now - colourSince);
-        if (wait > 0) {
-            queue(wait);
-            return;
-        }
+        int look = cfg.colourApps.isEmpty() ? ColorRules.GRAY
+                : ColorRules.look(windows(), screenArea(), cfg.colourApps, AppGate.defaultKeyboard(service));
+        long wait = decision.decide(look, SystemClock.uptimeMillis());
         synchronized (this) {
-            if (stopped) return;
-            SecureSettings.setGray(service, false);
+            if (stopped) return; // GuardService sets black and white itself then
+            SecureSettings.setGray(service, !decision.colour());
         }
-        queue(COLOUR_RECHECK_MS);
+        if (wait != ColorDecision.NO_RECHECK) queue(wait);
     }
 
     /** Without the service there's no telling what's on screen: black and white, no exceptions. */
