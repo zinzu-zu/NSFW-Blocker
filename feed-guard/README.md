@@ -72,6 +72,8 @@ Do this during the OwnDroid setup in the "Tighter Android lock" guide. **Install
    adb shell pm grant io.github.zinzuzu.feedguard android.permission.WRITE_SECURE_SETTINGS
    ```
    Installing over adb avoids Android's "restricted setting" block on accessibility for downloaded apps, and Google's sideloading checks. The screen turns black and white once step 2 below is done.
+
+   **Update it over adb too, or with the phone kit.** Don't open a newer APK on the phone itself: Android 15 and newer then counts Feed Guard as a downloaded app and switches its accessibility access off.
 2. **Turn it on.** Open Feed Guard, tap **Open accessibility settings**, choose **Feed Guard** and turn it on. Allow notifications when it asks.
 3. **Settings › Apps › Feed Guard:** turn off **Pause app activity if unused**.
 4. **In OwnDroid:**
